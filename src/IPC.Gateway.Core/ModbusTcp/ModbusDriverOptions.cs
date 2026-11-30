@@ -8,11 +8,23 @@ namespace IPC.Plc.Communication.ModbusTcp
     {
         public int MaxBatchGapPoints { get; private set; } = 2;
         public ModbusDataFormat? DataFormat { get; private set; }
+        public byte? UnitId { get; private set; }
+        public int MaxReadRegisters { get; private set; } = NModbusMasterAdapter.MaxReadRegisters;
+        public int MaxWriteRegisters { get; private set; } = NModbusMasterAdapter.MaxWriteRegisters;
+        public int MaxReadBits { get; private set; } = NModbusMasterAdapter.MaxReadBits;
+        public int MaxWriteBits { get; private set; } = NModbusMasterAdapter.MaxWriteBits;
+        public bool UseMultipleRegisterWrite { get; private set; }
+
+        public byte ResolveNetworkUnitId(int legacyRack) =>
+            UnitId ?? (byte)Math.Clamp(legacyRack, 1, 247);
 
         public ModbusDataFormat ResolveDataFormat(PlcWordOrder legacyWordOrder) =>
             DataFormat ?? (legacyWordOrder == PlcWordOrder.LowWordFirst ? ModbusDataFormat.CDAB : ModbusDataFormat.ABCD);
 
-        public static ModbusDriverOptions Parse(string? json)
+        public static ModbusDriverOptions Parse(string? json) => Parse(json, network: false);
+        public static ModbusDriverOptions ParseNetwork(string? json) => Parse(json, network: true);
+
+        private static ModbusDriverOptions Parse(string? json, bool network)
         {
             ModbusDriverOptions options = new ModbusDriverOptions();
             if (string.IsNullOrWhiteSpace(json))
@@ -21,34 +33,66 @@ namespace IPC.Plc.Communication.ModbusTcp
             try
             {
                 using JsonDocument document = JsonDocument.Parse(json);
-                if (TryGetInt(document.RootElement, "maxBatchGapPoints", out int value))
-                    options.MaxBatchGapPoints = Math.Clamp(value, 0, 64);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException("Modbus driver options must be a JSON object.");
                 foreach (var property in document.RootElement.EnumerateObject())
                 {
-                    if (!string.Equals(property.Name, "modbusDataFormat", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (property.Value.ValueKind != JsonValueKind.String ||
-                        !Enum.TryParse<ModbusDataFormat>(property.Value.GetString(), true, out var format) || !Enum.IsDefined(format))
-                        throw new ArgumentException("Modbus data format must be ABCD, BADC, CDAB, or DCBA.");
-                    options.DataFormat = format;
+                    switch (property.Name.ToLowerInvariant())
+                    {
+                        case "maxbatchgappoints":
+                            if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out int gap))
+                                options.MaxBatchGapPoints = Math.Clamp(gap, 0, 64);
+                            break;
+                        case "modbusdataformat":
+                            if (property.Value.ValueKind != JsonValueKind.String ||
+                                !Enum.TryParse<ModbusDataFormat>(property.Value.GetString(), true, out var format) || !Enum.IsDefined(format))
+                                throw new ArgumentException("Modbus data format must be ABCD, BADC, CDAB, or DCBA.");
+                            options.DataFormat = format;
+                            break;
+                        case "modbusunitid" when network:
+                            options.UnitId = property.Value.ValueKind == JsonValueKind.Null
+                                ? null
+                                : (byte)ReadInRange(property, 0, byte.MaxValue);
+                            break;
+                        case "modbusmaxreadregisters" when network:
+                            options.MaxReadRegisters = ReadInRange(property, 1, NModbusMasterAdapter.MaxReadRegisters);
+                            break;
+                        case "modbusmaxwriteregisters" when network:
+                            options.MaxWriteRegisters = ReadInRange(property, 1, NModbusMasterAdapter.MaxWriteRegisters);
+                            break;
+                        case "modbusmaxreadbits" when network:
+                            options.MaxReadBits = ReadInRange(property, 1, NModbusMasterAdapter.MaxReadBits);
+                            break;
+                        case "modbusmaxwritebits" when network:
+                            options.MaxWriteBits = ReadInRange(property, 1, NModbusMasterAdapter.MaxWriteBits);
+                            break;
+                        case "modbussingleregisterwritemode" when network:
+                            var mode = property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() : null;
+                            if (string.Equals(mode, "Multiple", StringComparison.OrdinalIgnoreCase))
+                                options.UseMultipleRegisterWrite = true;
+                            else if (string.Equals(mode, "Auto", StringComparison.OrdinalIgnoreCase))
+                                options.UseMultipleRegisterWrite = false;
+                            else
+                                throw new ArgumentException("modbusSingleRegisterWriteMode must be Auto or Multiple.");
+                            break;
+                    }
                 }
             }
-            catch (JsonException)
+            catch (JsonException error)
             {
+                if (network)
+                    throw new ArgumentException("Modbus driver options must be a valid JSON object.", nameof(json), error);
             }
 
             return options;
         }
 
-        private static bool TryGetInt(JsonElement root, string name, out int value)
+        private static int ReadInRange(JsonProperty property, int min, int max)
         {
-            value = 0;
-            foreach (JsonProperty property in root.EnumerateObject())
-            {
-                if (!property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                return property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out value);
-            }
-            return false;
+            if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out int value) &&
+                value >= min && value <= max)
+                return value;
+            throw new ArgumentException($"{property.Name} must be an integer from {min} to {max}.");
         }
     }
 }

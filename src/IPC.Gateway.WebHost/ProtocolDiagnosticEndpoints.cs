@@ -3,6 +3,7 @@ using System.Text.Json;
 using IPC.Gateway.Core.Gateway;
 using IPC.Plc.Communication.Core;
 using IPC.Plc.Communication.Infrastructure;
+using IPC.Plc.Communication.ModbusTcp;
 using IPC.Runtime.Engine;
 using Microsoft.AspNetCore.Mvc;
 
@@ -52,8 +53,13 @@ internal static class ProtocolDiagnosticEndpoints
             return Error(409, policyError);
         }
 
-        bool bus = GatewayCoreService.IsExclusiveDiagnosticBus(connection.Protocol);
-        string key = bus ? "bus|" + connection.Host.Trim() : $"{connection.Protocol}|{connection.Host.Trim()}|{connection.Port}";
+        string key;
+        try { key = DiagnosticTargetKey(connection); }
+        catch (Exception ex) when (ex is ArgumentException or JsonException)
+        {
+            await AuditAsync(audit, auditLog, "Denied", ex.Message);
+            return Error(400, ex.Message);
+        }
         lock (ActiveTargets)
         {
             if (ActiveTargets.Count >= MaxConcurrentTests || !ActiveTargets.Add(key))
@@ -108,13 +114,20 @@ internal static class ProtocolDiagnosticEndpoints
         await GatewayAuditLog.WriteConfigurationChangeAsync(audit, store);
     }
 
+    internal static string DiagnosticTargetKey(PlcConnectionOptions connection) =>
+        PlcDriverPluginRegistry.GetLocalDiagnosticResourceKey(connection) ??
+        (GatewayCoreService.IsExclusiveDiagnosticBus(connection.Protocol)
+            ? "bus|" + connection.Host.Trim()
+            : $"{connection.Protocol}|{connection.Host.Trim()}|{connection.Port}");
+
     private static string? Validate(ProtocolDiagnosticRequest request)
     {
         var c = request.Connection;
         if (c == null || !Enum.IsDefined(c.Protocol) || !Enum.IsDefined(c.Transport) ||
             !Enum.IsDefined(c.WordOrder) || !Enum.IsDefined(c.SerialParity) || !Enum.IsDefined(c.SerialStopBits))
             return "A valid protocol and connection are required.";
-        if (!GatewayProtocolCatalogService.IsVisibleProtocol(c.Protocol.ToString()) ||
+        if ((c.Protocol == PlcProtocol.Plugin && string.IsNullOrWhiteSpace(c.DriverId)) ||
+            !GatewayProtocolCatalogService.IsVisibleProtocol(c.Protocol.ToString()) ||
             !PlcDriverPluginRegistry.GetRegisteredDrivers().Any(driver =>
                 driver.Protocol.Equals(c.Protocol.ToString(), StringComparison.OrdinalIgnoreCase) &&
                 (string.IsNullOrEmpty(c.DriverId) || driver.DriverId.Equals(c.DriverId, StringComparison.OrdinalIgnoreCase))))
@@ -134,8 +147,11 @@ internal static class ProtocolDiagnosticEndpoints
             {
                 using var options = JsonDocument.Parse(c.DriverOptionsJson);
                 if (options.RootElement.ValueKind != JsonValueKind.Object) return "Driver options must be a JSON object.";
+                if (c.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp)
+                    ModbusDriverOptions.ParseNetwork(c.DriverOptionsJson);
             }
             catch (JsonException) { return "Driver options must be a JSON object."; }
+            catch (ArgumentException ex) { return ex.Message; }
         }
         if (request.Operation is not ("connect" or "read" or "batch" or "write")) return "Invalid diagnostic operation.";
         bool probe = request.Operation == "connect" && ProtocolDiagnosticRunner.NeedsProbe(c);

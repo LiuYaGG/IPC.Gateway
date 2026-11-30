@@ -484,6 +484,29 @@ namespace IPC.Plc.Communication.Infrastructure
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
+        public static IReadOnlyList<string> GetDeviceTemplateCatalogs()
+        {
+            LoadDefaultPlugins();
+            Assembly[] assemblies;
+            lock (SyncRoot)
+                assemblies = Plugins.Values.Where(p => !p.BuiltIn && IsDriverAllowed(p))
+                    .Select(p => p.Plugin.GetType().Assembly).Distinct().ToArray();
+            var catalogs = new List<string>();
+            foreach (var assembly in assemblies)
+            {
+                using var stream = assembly.GetManifestResourceStream("IPC.Gateway.DeviceTemplates.json");
+                if (stream == null) continue;
+                if (stream.Length > 1024 * 1024) throw new InvalidDataException("设备模板目录超过 1 MiB。");
+                using var reader = new StreamReader(stream);
+                catalogs.Add(reader.ReadToEnd());
+            }
+            return catalogs;
+        }
+
+        private static bool IsDriverAllowed(PluginRegistration driver) =>
+            driver.SignatureStatus is not ("Invalid" or "HashMismatch") &&
+            (!_requireSignature || driver.SignatureStatus is "Trusted" or "UpgradeTrusted");
+
         public static IList<PlcDriverPluginInfo> GetRegisteredDrivers()
         {
             LoadDefaultPlugins();
@@ -508,6 +531,7 @@ namespace IPC.Plc.Communication.Infrastructure
                         LoadContextId = registration.LoadContextId,
                         BuiltIn = registration.BuiltIn,
                         ConnectionParameters = CloneConnectionParameters(registration.ConnectionParameters),
+                        TagAddressExamples = new Dictionary<PlcDataType, string>(registration.TagAddressExamples),
                         Capabilities = registration.Capabilities.Clone()
                     });
                 }
@@ -522,9 +546,8 @@ namespace IPC.Plc.Communication.Infrastructure
             {
                 PluginRegistration? driver = null;
                 if (!string.IsNullOrWhiteSpace(options?.DriverId)) Plugins.TryGetValue(options.DriverId.Trim(), out driver);
-                else driver = Plugins.Values.FirstOrDefault(p => p.Plugin.Protocol == protocol);
-                if (driver != null && !driver.BuiltIn &&
-                    ((_requireSignature && driver.SignatureStatus != "Trusted" && driver.SignatureStatus != "UpgradeTrusted") || driver.SignatureStatus == "Invalid" || driver.SignatureStatus == "HashMismatch"))
+                else driver = FindDriverByProtocol(protocol);
+                if (driver != null && !driver.BuiltIn && !IsDriverAllowed(driver))
                     throw new PlcProtocolException(PlcReadFailureScope.Device, "协议驱动未通过签名验证，已禁用：" + driver.Plugin.DisplayName, "DRIVER_SIGNATURE_REQUIRED");
             }
         }
@@ -534,6 +557,26 @@ namespace IPC.Plc.Communication.Infrastructure
             if (options == null || !TryGetCapabilities(options, protocol, out _)) return false;
             try { EnsureDriverAllowed(options, protocol); return true; }
             catch (PlcProtocolException) { return false; }
+        }
+
+        public static string? GetLocalDiagnosticResourceKey(PlcConnectionOptions options)
+        {
+            if (options.Protocol != PlcProtocol.Plugin || string.IsNullOrWhiteSpace(options.DriverId)) return null;
+            LoadDefaultPlugins();
+            IPlcLocalDiagnosticResource resource;
+            string driverId;
+            lock (SyncRoot)
+            {
+                if (!Plugins.TryGetValue(options.DriverId.Trim(), out var registration) ||
+                    registration.Plugin.Protocol != options.Protocol ||
+                    (!registration.BuiltIn && !IsDriverAllowed(registration)) ||
+                    registration.Plugin is not IPlcLocalDiagnosticResource local) return null;
+                resource = local;
+                driverId = registration.Plugin.DriverId;
+            }
+            string id = resource.GetLocalDiagnosticResourceId(options);
+            if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("驱动未提供有效的本地诊断资源标识。");
+            return $"local|{driverId.Length}:{driverId}|{id}";
         }
 
         public static bool TryCreateClient(PlcConnectionOptions options, out IPlcClient? client)
@@ -606,7 +649,8 @@ namespace IPC.Plc.Communication.Infrastructure
                     registration = FindDriverByProtocol(protocol);
             }
 
-            if (registration?.Plugin is not IPlcTagDefinitionValidator validator)
+            if (registration?.Plugin is not IPlcTagDefinitionValidator validator ||
+                (protocol == PlcProtocol.Plugin && registration.Plugin.Protocol != protocol))
             {
                 result = PlcTagValidationResult.Invalid((address ?? string.Empty).Trim(), "协议驱动未提供标签校验能力。");
                 return false;
@@ -641,7 +685,7 @@ namespace IPC.Plc.Communication.Infrastructure
                     registration = FindDriverByProtocol(protocol);
             }
 
-            if (registration == null)
+            if (registration == null || (protocol == PlcProtocol.Plugin && registration.Plugin.Protocol != protocol))
             {
                 capabilities = PlcClientCapabilityCatalog.ForProtocol(options.Protocol);
                 return false;
@@ -683,6 +727,7 @@ namespace IPC.Plc.Communication.Infrastructure
 
         private static PluginRegistration? FindDriverByProtocol(PlcConnectionOptions options)
         {
+            if (options.Protocol == PlcProtocol.Plugin) return null;
             foreach (PluginRegistration registration in Plugins.Values)
             {
                 if (registration == null || registration.Plugin == null)
@@ -696,6 +741,8 @@ namespace IPC.Plc.Communication.Infrastructure
 
         private static PluginRegistration? FindDriverByProtocol(PlcProtocol protocol)
         {
+            // Multiple independent drivers share the Plugin enum. Only an exact driver ID identifies one.
+            if (protocol == PlcProtocol.Plugin) return null;
             foreach (PluginRegistration registration in Plugins.Values)
             {
                 if (registration?.Plugin?.Protocol == protocol)
@@ -1000,6 +1047,7 @@ namespace IPC.Plc.Communication.Infrastructure
                     ReadOnly = parameter.ReadOnly,
                     Min = parameter.Min,
                     Max = parameter.Max,
+                    UdpDefaultPort = parameter.UdpDefaultPort,
                     Options = parameter.Options == null ? new List<string>() : new List<string>(parameter.Options)
                 });
             }
@@ -1046,6 +1094,9 @@ namespace IPC.Plc.Communication.Infrastructure
                 SignatureError = builtIn ? string.Empty : signatureError;
                 Signer = manifest?.Signer ?? string.Empty;
                 ConnectionParameters = ResolveConnectionParameters(plugin);
+                TagAddressExamples = plugin is IProtocolDriverMetadata metadata
+                    ? new Dictionary<PlcDataType, string>(metadata.GetTagAddressExamples())
+                    : new Dictionary<PlcDataType, string>();
                 Capabilities = ResolveCapabilities(plugin);
                 LoadContextId = loadContextId ?? string.Empty;
                 Session = session;
@@ -1062,6 +1113,7 @@ namespace IPC.Plc.Communication.Infrastructure
             public string SignatureError { get; private set; }
             public string Signer { get; private set; }
             public IList<PlcConnectionParameterDefinition> ConnectionParameters { get; private set; }
+            public IReadOnlyDictionary<PlcDataType, string> TagAddressExamples { get; }
             public PlcClientCapabilities Capabilities { get; private set; }
             public string LoadContextId { get; private set; }
             public PluginLoadSession? Session { get; private set; }

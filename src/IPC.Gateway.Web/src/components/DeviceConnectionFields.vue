@@ -21,6 +21,7 @@
                 :model-value="numberParameterValue(parameter)"
                 :min="parameter.min ?? undefined"
                 :max="parameter.max ?? undefined"
+                :integer="isNetworkModbus(protocol) && parameter.key.startsWith('driverOptions.modbus')"
                 :disabled="parameter.readOnly"
                 @update:model-value="updateNumberParameter(parameter, $event)"
               />
@@ -30,8 +31,8 @@
                 :disabled="parameter.readOnly"
                 @update:model-value="updateTextParameter(parameter, $event)"
               >
-                <a-select-option v-for="item in parameter.options" :key="item" :label="tx(item)" :value="item">
-                  {{ item }}
+                <a-select-option v-for="item in parameter.options" :key="item" :label="optionLabel(parameter, item)" :value="item">
+                  {{ optionLabel(parameter, item) }}
                 </a-select-option>
               </gateway-select>
               <a-switch
@@ -147,6 +148,10 @@
         </a-form-item>
       </div>
       <div v-if="isModbusProtocol" class="form-grid">
+        <a-form-item v-if="isNetworkModbus(protocol)" label="Unit ID">
+          <gateway-number-input :model-value="effectiveModbusUnitId(device.connection)" :min="0" :max="255" integer
+            @update:model-value="updateNetworkModbusOption('modbusUnitId', $event)" />
+        </a-form-item>
         <a-form-item :label="tx('数据格式')">
           <gateway-select v-model="modbusDataFormat">
             <a-select-option v-for="format in ['ABCD', 'BADC', 'CDAB', 'DCBA']" :key="format" :value="format">{{ format }}</a-select-option>
@@ -337,6 +342,7 @@ import {
   wordOrderOptions
 } from '../utils/deviceDefaults'
 import { applyRockwellControllerProfile, type RockwellLogixProfileSettings } from '../utils/rockwellProfile'
+import { effectiveModbusUnitId, findDriverOptionKey, isNetworkModbus, readDriverOptionsJson } from '../utils/protocolCatalogDefaults'
 
 const props = defineProps<{
   device: DeviceConfig
@@ -483,6 +489,14 @@ function parameterType(parameter: GatewayConnectionParameterDefinition) {
   return (parameter.parameterType || 'text').toLowerCase()
 }
 
+function optionLabel(parameter: GatewayConnectionParameterDefinition, value: string) {
+  if (parameter.key === 'driverOptions.modbusSingleRegisterWriteMode') {
+    if (value === 'Auto') return tx('自动（FC06）')
+    if (value === 'Multiple') return tx('强制使用 FC16')
+  }
+  return tx(value)
+}
+
 function connectionInputName(index: number) {
   const protocolToken = (props.protocol || 'device').replace(/[^A-Za-z0-9_-]/g, '-')
   return `device-connection-${protocolToken}-${index}`
@@ -517,6 +531,16 @@ function switchParameterValue(parameter: GatewayConnectionParameterDefinition) {
 }
 
 function updateTextParameter(parameter: GatewayConnectionParameterDefinition, value: string | number) {
+  if (parameter.key === 'transport' && value !== props.device.connection.transport) {
+    const port = connectionParameters.value.find(p => p.key === 'port')
+    if (port?.udpDefaultPort) {
+      const tcpDefault = Number(port.defaultValue)
+      const oldDefault = props.device.connection.transport === 'Udp' ? port.udpDefaultPort : tcpDefault
+      if (props.device.connection.port === oldDefault) {
+        props.device.connection.port = value === 'Udp' ? port.udpDefaultPort : tcpDefault
+      }
+    }
+  }
   updateParameterValue(parameter, value)
 }
 
@@ -535,17 +559,24 @@ function getParameterValue(parameter: GatewayConnectionParameterDefinition) {
 function getParameterValueByKey(key: string) {
   if (key.startsWith('driverOptions.')) {
     const options = readDriverOptions()
-    if (key === 'driverOptions.modbusDataFormat' && !options.modbusDataFormat)
+    if (key === 'driverOptions.modbusUnitId') return effectiveModbusUnitId(props.device.connection, options)
+    const optionName = key.slice('driverOptions.'.length)
+    const value = options[isNetworkModbus(props.protocol) ? findDriverOptionKey(options, optionName) : optionName]
+    if (key === 'driverOptions.modbusDataFormat' && !value)
       return props.device.connection.wordOrder === 'LowWordFirst' ? 'CDAB' : 'ABCD'
     if (key === 'driverOptions.finsDataFormat' && !options.finsDataFormat)
       return props.device.connection.wordOrder === 'LowWordFirst' ? 'CDAB' : 'ABCD'
-    return options[key.slice('driverOptions.'.length)]
+    return value
   }
   return (props.device.connection as unknown as Record<string, unknown>)[key]
 }
 
 function updateParameterValue(parameter: GatewayConnectionParameterDefinition, value: unknown) {
   const key = parameter.key
+  if (isNetworkModbus(props.protocol) && key.startsWith('driverOptions.')) {
+    updateNetworkModbusOption(key.slice('driverOptions.'.length), value)
+    return
+  }
   if (key.startsWith('driverOptions.')) {
     const options = readDriverOptions()
     const optionKey = key.slice('driverOptions.'.length)
@@ -564,12 +595,15 @@ function updateParameterValue(parameter: GatewayConnectionParameterDefinition, v
 }
 
 function readDriverOptions() {
-  try {
-    const parsed = JSON.parse(props.device.connection.driverOptionsJson || '{}')
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
+  return readDriverOptionsJson(props.device.connection.driverOptionsJson)
+}
+
+function updateNetworkModbusOption(key: string, value: unknown) {
+  const options = readDriverOptions()
+  const name = findDriverOptionKey(options, key)
+  if (value == null || value === '') delete options[name]
+  else options[name] = value
+  props.device.connection.driverOptionsJson = JSON.stringify(options)
 }
 
 function applyS7ProfileDefaults(profile: string, options: Record<string, unknown>) {

@@ -62,6 +62,7 @@ namespace IPC.Plc.Communication.Core
         public string LoadContextId { get; set; }
         public bool BuiltIn { get; set; }
         public IList<PlcConnectionParameterDefinition> ConnectionParameters { get; set; }
+        public IReadOnlyDictionary<PlcDataType, string> TagAddressExamples { get; set; } = new Dictionary<PlcDataType, string>();
         public PlcClientCapabilities Capabilities { get; set; }
     }
 }

@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using IPC.Plc.Communication.Core;
 using IPC.Plc.Communication.Infrastructure;
+using IPC.Plc.Communication.ModbusTcp;
 
 namespace IPC.Gateway.WebHost;
 
@@ -11,6 +12,8 @@ internal sealed class ProtocolDiagnosticReport
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public PlcWriteExecution? WriteExecution { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public byte? ModbusUnitId { get; init; }
     public string Operation { get; init; } = "";
     public long ElapsedMs { get; set; }
     public string Mode { get; set; } = "Connect";
@@ -49,6 +52,8 @@ internal static class ProtocolDiagnosticRunner
         var watch = Stopwatch.StartNew();
         var c = request.Connection!;
         var report = new ProtocolDiagnosticReport { Operation = request.Operation,
+            ModbusUnitId = c.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp
+                ? ModbusDriverOptions.ParseNetwork(c.DriverOptionsJson).ResolveNetworkUnitId(c.Rack) : null,
             Items = request.Items.Select((i, index) => new ProtocolDiagnosticItemResult
                 { Index = index, Address = i.Address, DataType = i.DataType.ToString() }).ToArray() };
         int batch = 0;
@@ -76,15 +81,16 @@ internal static class ProtocolDiagnosticRunner
             return deadline;
         }
 
-        using var trace = !request.SampleOnly && c.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp or PlcProtocol.SiemensS7 or PlcProtocol.MitsubishiMc
-            or PlcProtocol.RockwellCip or PlcProtocol.OmronFins
-            ? PlcDiagnosticTrace.Begin(Capture) : null;
         try
         {
             cancellation.ThrowIfCancellationRequested();
             if (authority is { CanRunBusiness: false }) throw new PlcWriteDeniedException("HA_NOT_ACTIVE");
             using var flight = request.Operation == "write" ? authority?.TrackWrite(admissionEpoch) : null;
             using var client = PlcClientFactory.Create(c);
+            bool traceable = client is IPlcClientCapabilityProvider { AllowsDiagnosticFrameCapture: true } ||
+                c.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp or PlcProtocol.SiemensS7 or PlcProtocol.MitsubishiMc
+                    or PlcProtocol.RockwellCip or PlcProtocol.OmronFins;
+            using var trace = !request.SampleOnly && traceable ? PlcDiagnosticTrace.Begin(Capture) : null;
             if (authority is { IsCluster: true } && client is IHaConnectionAdmission admission) admission.CheckHaConnection();
             var capabilities = PlcClientInvoker.GetCapabilities(client);
             var asyncClient = client as IAsyncPlcClient;

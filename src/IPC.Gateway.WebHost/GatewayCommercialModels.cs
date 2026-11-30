@@ -4,6 +4,12 @@ namespace IPC.Gateway.WebHost;
 
 public sealed class GatewayDeviceTemplateSummary
 {
+    public string NameEn { get; set; } = string.Empty;
+    public string DescriptionEn { get; set; } = string.Empty;
+    public string DriverId { get; set; } = string.Empty;
+    public int DefaultPort { get; set; }
+    public string DefaultHost { get; set; } = string.Empty;
+    public int? DefaultStation { get; set; }
     public string TemplateId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Protocol { get; set; } = string.Empty;
@@ -14,6 +20,8 @@ public sealed class GatewayDeviceTemplateSummary
 
 public sealed class GatewayDeviceTemplateApplyRequest
 {
+    public string ChannelId { get; set; } = string.Empty;
+    public int? Station { get; set; }
     public string DeviceName { get; set; } = string.Empty;
     public string Host { get; set; } = string.Empty;
     public int Port { get; set; }

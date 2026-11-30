@@ -332,7 +332,7 @@ import { locale, tx } from '../i18n'
 import { toAntRules, type FormRules } from '../utils/ui'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { FormInstance } from 'ant-design-vue'
-import type { ProjectConfig, TagConfig } from '../api'
+import type { GatewayProtocolCatalogItem, ProjectConfig, TagConfig } from '../api'
 import { loadValueTransformCatalog, type ValueTransformCatalogItem } from '../scriptingApi'
 import { loadModels, type OnnxModelDefinition } from '../modelApi'
 import {
@@ -351,6 +351,7 @@ import {
 const props = defineProps<{
   model: TagConfig
   deviceProtocol: string
+  driver?: GatewayProtocolCatalogItem | null
   inheritedScanRateMs?: number
   project: ProjectConfig | null
 }>()
@@ -396,10 +397,10 @@ const virtualDataTypes = [
 const availableDataTypeGroups = computed(() => {
   if (props.model.isVirtual) return [{ label: '虚拟标签标量类型', options: virtualDataTypes }]
   const device = props.project?.devices?.find((item) => item.id === props.model.deviceId)
-  return dataTypeOptionGroups(activeProtocol.value, device?.connection?.driverOptionsJson)
+  return dataTypeOptionGroups(activeProtocol.value, device?.connection?.driverOptionsJson, props.driver)
 })
 const isMeter = computed(() => isMeterProtocol(activeProtocol.value))
-const addressPlaceholder = computed(() => tagAddressPlaceholder(activeProtocol.value))
+const addressPlaceholder = computed(() => tagAddressPlaceholder(activeProtocol.value, props.driver, props.model.dataType))
 const meterAddressHint = computed(() => meterAddressPlaceholder(activeProtocol.value))
 const compatibleValueScripts = computed(() => {
   const keyword = valueScriptFilterKeyword.value.trim().toLocaleLowerCase()

@@ -1,0 +1,6 @@
+{
+  "driverId": "equipment-event-protocols",
+  "displayName": "Equipment Events and Instruments",
+  "version": "1.0.0",
+  "minGatewayVersion": "1.0.0"
+}

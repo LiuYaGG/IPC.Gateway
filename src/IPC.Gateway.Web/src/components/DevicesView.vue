@@ -65,7 +65,7 @@
             </template>
             {{ tx('新增通道') }}
           </a-button>
-          <a-button v-if="canCreateDevice" @click="openTemplateDrawer">
+          <a-button v-if="canCreateDevice && canCreateTag" @click="openTemplateDrawer">
             <template #icon>
               <span class="ui-icon"><Collection /></span>
             </template>
@@ -501,24 +501,33 @@
             <a-select-option
               v-for="item in deviceTemplates"
               :key="item.templateId"
-              :label="`${item.name} (${item.protocol})`"
+              :label="templateLabel(item)"
               :value="item.templateId"
             >
-              {{ `${item.name} (${item.protocol})` }}
+              {{ templateLabel(item) }}
             </a-select-option>
           </gateway-select>
+        </a-form-item>
+        <a-form-item :label="tx('所属通道')" required>
+          <gateway-select v-model="templateForm.channelId" searchable :placeholder="tx('请选择通道')">
+            <a-select-option v-for="channel in templateChannels" :key="channel.id" :value="channel.id" :label="channel.name">{{ channel.name }}</a-select-option>
+          </gateway-select>
+          <small v-if="selectedTemplate && !templateChannels.length">{{ tx('请先新增对应协议的通道') }}</small>
         </a-form-item>
         <a-form-item :label="tx('设备名称')" required>
           <gateway-input v-model="templateForm.deviceName" :placeholder="tx('例如：Line1 PLC')" />
         </a-form-item>
         <div class="form-grid">
-          <a-form-item :label="tx('主机')">
+          <a-form-item :label="tx('主机')" required>
             <gateway-input v-model="templateForm.host" placeholder="IP / endpoint" />
           </a-form-item>
           <a-form-item :label="tx('端口')">
             <gateway-number-input v-model="templateForm.port" :min="0" :max="65535" />
           </a-form-item>
         </div>
+        <a-form-item v-if="selectedTemplate?.defaultStation != null" :label="tx('站号')">
+          <gateway-number-input v-model="templateForm.station" :min="selectedTemplate.protocol === 'ModbusTcp' ? 0 : 1" :max="255" />
+        </a-form-item>
         <div class="form-grid">
           <a-form-item :label="tx('分组名称')">
             <gateway-input v-model="templateForm.groupName" placeholder="Process" />
@@ -533,7 +542,7 @@
           :closable="false"
           :message="
             formatMessage('{0}，{1} 组 / {2} 点位', [
-              selectedTemplate.description,
+              (locale === 'en-US' && selectedTemplate.descriptionEn) || selectedTemplate.description,
               selectedTemplate.groupCount,
               selectedTemplate.tagCount
             ])
@@ -543,7 +552,7 @@
       <template #footer>
         <div class="drawer-footer">
           <a-button @click="templateDrawerVisible = false">{{ tx('取消') }}</a-button>
-          <a-button type="primary" :loading="applyingTemplate" @click="submitTemplate">{{ tx('应用模板') }}</a-button>
+          <a-button type="primary" :loading="applyingTemplate" :disabled="!templateForm.channelId || !templateForm.host.trim()" @click="submitTemplate">{{ tx('应用模板') }}</a-button>
         </div>
       </template>
     </a-modal>
@@ -663,6 +672,7 @@
           v-if="tagForm"
           :model="tagForm"
           :device-protocol="tagTargetDevice?.protocol || ''"
+          :driver="tagTargetDriver"
           :inherited-scan-rate-ms="effectiveScanRateMs(tagTargetDevice, tagTargetGroup)"
           :project="project"
         />
@@ -751,7 +761,7 @@ import { beginConfigurationSave, endConfigurationSave } from '../utils/configura
 import { haCanDispatch, haIdentity, haWriteHeaders, explainWriteFailure, executionSummary } from '../useHighAvailability'
 import { formatMessage } from '../i18n'
 import { notify } from '../utils/ui'
-import { tx, localizeColumns } from '../i18n'
+import { tx, locale, localizeColumns } from '../i18n'
 import { qualityText, statusText } from '../utils/display'
 import { showBusy, confirmAction, type FileSelection } from '../utils/ui'
 import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
@@ -996,6 +1006,8 @@ const applyingTemplate = ref(false)
 const deviceTemplates = ref<GatewayDeviceTemplateSummary[]>([])
 const templateForm = reactive({
   templateId: '',
+  channelId: '',
+  station: 1,
   deviceName: '',
   host: '',
   port: 0,
@@ -1011,6 +1023,12 @@ const tagDrawerVisible = ref(false)
 const tagSaving = ref(false)
 const editingTagId = ref('')
 const tagTargetDevice = ref<DeviceConfig | null>(null)
+const tagTargetDriver = computed(() => {
+  const device = tagTargetDevice.value
+  if (!device) return null
+  const driverId = device.connection?.driverId || channelMap.value.get(normalizeKey(device.channelId))?.driverId
+  return findProtocolCatalogItem(device.protocol, driverId)
+})
 const tagTargetGroup = ref<GroupConfig | null>(null)
 const tagForm = ref<TagConfig | null>(null)
 const tagFormComponent = ref<InstanceType<typeof DeviceTagForm> | null>(null)
@@ -1169,6 +1187,16 @@ const selectedNode = computed<DeviceTreeNode>(
   () => findNode(treeData.value[0], selectedNodeKey.value) ?? treeData.value[0]
 )
 const selectedChannel = computed(() => selectedNode.value.channel)
+const templateChannels = computed(() => channels.value.filter(channel =>
+  normalizeKey(channel.protocol) === normalizeKey(selectedTemplate.value?.protocol) &&
+  (!selectedTemplate.value?.driverId || normalizeKey(channel.driverId) === normalizeKey(selectedTemplate.value.driverId))))
+watch(selectedTemplate, template => {
+  templateForm.port = template?.defaultPort ?? 0
+  templateForm.station = template?.defaultStation ?? 1
+  templateForm.host = template?.defaultHost ?? ''
+  templateForm.channelId = templateChannels.value.find(channel => channel.id === selectedChannel.value?.id)?.id ??
+    templateChannels.value[0]?.id ?? ''
+})
 const selectedDevice = computed(() =>
   selectedNode.value.type === 'device' || selectedNode.value.type === 'group' ? selectedNode.value.device : undefined
 )
@@ -1584,10 +1612,10 @@ function findProtocolSelection(value: string) {
 function findProtocolCatalogItem(protocol: string, driverId = '') {
   const normalizedDriverId = normalizeKey(driverId)
   if (normalizedDriverId) {
-    const driverMatch = protocolCatalog.value.find((item) => normalizeKey(item.driverId) === normalizedDriverId)
+    const driverMatch = protocolCatalog.value.find((item) => item.protocol === protocol && normalizeKey(item.driverId) === normalizedDriverId)
     if (driverMatch) return driverMatch
   }
-  return protocolCatalog.value.find((item) => item.protocol === protocol) ?? null
+  return protocol === 'Plugin' ? null : protocolCatalog.value.find((item) => item.protocol === protocol) ?? null
 }
 
 function treeNodeIcon(node: DeviceTreeNode) {
@@ -2033,17 +2061,22 @@ async function openTemplateDrawer() {
     return
   }
   templateDrawerVisible.value = true
-  if (deviceTemplates.value.length) return
-
   templateLoading.value = true
   try {
     deviceTemplates.value = await loadDeviceTemplates()
-    templateForm.templateId = deviceTemplates.value[0]?.templateId || ''
+    const current = selectedChannel.value
+    templateForm.templateId = deviceTemplates.value.find(template => current && normalizeKey(template.protocol) === normalizeKey(current.protocol) &&
+      (!template.driverId || normalizeKey(template.driverId) === normalizeKey(current.driverId)))?.templateId ?? deviceTemplates.value[0]?.templateId ?? ''
   } catch (error) {
     notify.error(error instanceof Error ? error.message : '设备模板加载失败')
   } finally {
     templateLoading.value = false
   }
+}
+
+function templateLabel(item: GatewayDeviceTemplateSummary) {
+  const name = (locale.value === 'en-US' && item.nameEn) || item.name
+  return item.driverId ? name : `${name} (${item.protocol})`
 }
 
 async function submitTemplate() {
@@ -2059,6 +2092,8 @@ async function submitTemplate() {
   applyingTemplate.value = true
   try {
     const result = await applyDeviceTemplate(templateForm.templateId, {
+      channelId: templateForm.channelId,
+      station: selectedTemplate.value?.defaultStation != null ? templateForm.station : undefined,
       deviceName: templateForm.deviceName,
       host: templateForm.host,
       port: templateForm.port,

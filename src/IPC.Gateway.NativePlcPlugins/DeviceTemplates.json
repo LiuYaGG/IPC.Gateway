@@ -1,0 +1,294 @@
+[
+  {
+    "templateId": "wecon-lx6-cip-identity",
+    "name": "维控 LX6V / LX6S / A500 设备身份诊断",
+    "nameEn": "WECON LX6V / LX6S / A500 identity diagnostics",
+    "protocol": "Plugin",
+    "driverId": "native.wecon-lx6-identity",
+    "description": "通过 EtherNet/IP 查询标准 CIP Identity 对象。适用于开放该对象的网口，用于核对身份与状态。",
+    "descriptionEn": "Verifies the standard CIP Identity object on an EtherNet/IP endpoint offering that object. Provides equipment identification and status.",
+    "defaultHost": "",
+    "defaultPort": 33818,
+    "groups": [{
+      "name": "设备身份",
+      "tags": [
+        {"name": "制造商编号", "address": "VendorId", "dataType": "UInt16"},
+        {"name": "设备类型", "address": "DeviceType", "dataType": "UInt16"},
+        {"name": "产品编号", "address": "ProductCode", "dataType": "UInt16"},
+        {"name": "版本", "address": "Revision", "dataType": "String"},
+        {"name": "状态字", "address": "Status", "dataType": "UInt16"},
+        {"name": "序列号", "address": "SerialNumber", "dataType": "UInt32"},
+        {"name": "产品名称", "address": "ProductName", "dataType": "String"}
+      ]
+    }]
+  },
+  {
+    "templateId": "xinje-xd3e-modbus",
+    "name": "信捷 XD3E",
+    "nameEn": "XINJE XD3E",
+    "protocol": "ModbusTcp",
+    "description": "使用 XD3E 自带网口的 Modbus TCP 服务。软元件采用 XD3E 地址表。",
+    "descriptionEn": "Uses the onboard XD3E Modbus TCP server and its model-specific device addresses.",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0", "address": "COIL20480", "dataType": "Bool"},
+        {"name": "Y0", "address": "COIL24576", "dataType": "Bool"},
+        {"name": "M0", "address": "COIL0", "dataType": "Bool"},
+        {"name": "D0", "address": "HR0", "dataType": "UInt16"},
+        {"name": "PLC运行", "address": "COIL36864", "dataType": "Bool", "description": "SM0"},
+        {"name": "HSC0错误信息", "address": "HR28792", "dataType": "UInt16", "description": "SD120"}
+      ]
+    }]
+  },
+  {
+    "templateId": "delta-as-modbus",
+    "name": "台达 AS200 / AS300",
+    "nameEn": "Delta AS200 / AS300",
+    "protocol": "ModbusTcp",
+    "description": "使用 AS 系列网口的 Modbus TCP 服务。X0.0 使用离散输入功能码，SR0、SR4 返回诊断码。",
+    "descriptionEn": "Uses the AS Modbus TCP server. X0.0 is read as a discrete input, and SR0 and SR4 provide diagnostics.",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0.0", "address": "DI24576", "dataType": "Bool"},
+        {"name": "Y0.0", "address": "COIL40960", "dataType": "Bool"},
+        {"name": "M0", "address": "COIL0", "dataType": "Bool"},
+        {"name": "D0", "address": "HR0", "dataType": "UInt16"},
+        {"name": "运算错误码", "address": "HR49152", "dataType": "UInt16", "description": "SR0"},
+        {"name": "语法检查错误码", "address": "HR49156", "dataType": "UInt16", "description": "SR4"}
+      ]
+    }]
+  },
+  {
+    "templateId": "inovance-easy-h5u-modbus",
+    "name": "汇川 Easy / H5U",
+    "nameEn": "Inovance Easy / H5U",
+    "protocol": "ModbusTcp",
+    "description": "适用于开放 Modbus TCP 从站的 Easy、H5U 小型 PLC。X、Y、M 读线圈，D、R 读保持寄存器。",
+    "descriptionEn": "Uses the Modbus TCP slave of the small Easy and H5U PLCs. X, Y and M map to coils, D and R to holding registers.",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0", "address": "COIL63488", "dataType": "Bool"},
+        {"name": "Y0", "address": "COIL64512", "dataType": "Bool"},
+        {"name": "M0", "address": "COIL0", "dataType": "Bool"},
+        {"name": "D0", "address": "HR0", "dataType": "UInt16"},
+        {"name": "R0", "address": "HR12288", "dataType": "UInt16"}
+      ]
+    }]
+  },
+  {
+    "templateId": "rkc-srz-com-me-1-modbus",
+    "name": "理化 SRZ + COM-ME-1",
+    "nameEn": "RKC SRZ + COM-ME-1",
+    "protocol": "ModbusTcp",
+    "description": "适用于 SRZ 用 COM-ME-1，读取前两个 Z-TIO 热区数据。PV 小数位和单位按实际输入组态设置。",
+    "descriptionEn": "For COM-ME-1 SRZ units. Reads the first two configured Z-TIO channels. Match the PV scale and units to the input settings.",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 0,
+    "groups": [{
+      "name": "温控监测",
+      "tags": [
+        {"name": "CH1测量值", "address": "HR508", "dataType": "Int16"},
+        {"name": "CH2测量值", "address": "HR509", "dataType": "Int16"},
+        {"name": "CH1综合事件状态", "address": "HR572", "dataType": "UInt16"},
+        {"name": "CH2综合事件状态", "address": "HR573", "dataType": "UInt16"},
+        {"name": "CH1运行模式", "address": "HR636", "dataType": "UInt16"},
+        {"name": "CH1加热输出", "address": "HR716", "dataType": "Int16", "unit": "%", "multiplier": 0.1, "decimalPlaces": 1}
+      ]
+    }]
+  },
+  {
+    "templateId": "xinje-xd-xl-ethernet",
+    "nameEn": "XINJE XD / XL",
+    "descriptionEn": "Uses the XD/XL native Ethernet service. SD120 reports errors for high-speed counter HSC0.",
+    "name": "信捷 XD / XL",
+    "protocol": "Plugin",
+    "driverId": "native.xinje-internal",
+    "description": "适用于开放信捷内部以太网服务的 XD/XL。SD120 是 HSC0 通道的错误信息。",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0", "address": "X0", "dataType": "Bool"},
+        {"name": "Y0", "address": "Y0", "dataType": "Bool"},
+        {"name": "M0", "address": "M0", "dataType": "Bool"},
+        {"name": "D0", "address": "D0", "dataType": "UInt16"},
+        {"name": "PLC运行", "address": "SM0", "dataType": "Bool"},
+        {"name": "HSC0错误信息", "address": "SD120", "dataType": "UInt16"}
+      ]
+    }]
+  },
+  {
+    "templateId": "delta-ah-registers",
+    "nameEn": "Delta AH",
+    "descriptionEn": "Requires an EtherNet/IP module exposing the AH register objects. Process assignments depend on the PLC project.",
+    "name": "台达 AH",
+    "protocol": "Plugin",
+    "driverId": "native.delta-cip-registers",
+    "description": "适用于开放 AH 寄存器对象服务的 EtherNet/IP 模块。工艺含义取决于用户程序。",
+    "defaultHost": "",
+    "defaultPort": 44818,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0.0", "address": "X0.0", "dataType": "Bool"},
+        {"name": "Y0.0", "address": "Y0.0", "dataType": "Bool"},
+        {"name": "M0", "address": "M0", "dataType": "Bool"},
+        {"name": "D0", "address": "D0", "dataType": "UInt16"},
+        {"name": "D1", "address": "D1", "dataType": "UInt16"}
+      ]
+    }]
+  },
+  {
+    "templateId": "delta-as-registers",
+    "nameEn": "Delta AS",
+    "descriptionEn": "Uses the AS EtherNet/IP register objects. SR0 and SR4 report operand and syntax errors.",
+    "name": "台达 AS",
+    "protocol": "Plugin",
+    "driverId": "native.delta-cip-registers",
+    "description": "通过 EtherNet/IP 寄存器对象读取 AS 元件及系统诊断。SR0、SR4 表示运行与语法检查错误。",
+    "defaultHost": "",
+    "defaultPort": 44818,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0.0", "address": "X0.0", "dataType": "Bool"},
+        {"name": "Y0.0", "address": "Y0.0", "dataType": "Bool"},
+        {"name": "M0", "address": "M0", "dataType": "Bool"},
+        {"name": "D0", "address": "D0", "dataType": "UInt16"},
+        {"name": "运算错误码", "address": "SR0", "dataType": "UInt16"},
+        {"name": "语法检查错误码", "address": "SR4", "dataType": "UInt16"}
+      ]
+    }]
+  },
+  {
+    "templateId": "inovance-easy-ethernet",
+    "nameEn": "Inovance Easy",
+    "descriptionEn": "Uses the Easy Ethernet service. Confirm the meaning and scale of D and M devices in the PLC project.",
+    "name": "汇川 Easy",
+    "protocol": "Plugin",
+    "driverId": "native.inovance-easy",
+    "description": "使用 Easy Ethernet 服务。D 与 M 是用户元件，工艺含义和倍率按现场工程填写。",
+    "defaultHost": "",
+    "defaultPort": 5000,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "X0", "address": "X0", "dataType": "Bool"},
+        {"name": "Y0", "address": "Y0", "dataType": "Bool"},
+        {"name": "M0", "address": "M0", "dataType": "Bool"},
+        {"name": "D0", "address": "D0", "dataType": "UInt16"},
+        {"name": "D1", "address": "D1", "dataType": "UInt16"},
+        {"name": "D0.0", "address": "D0.0", "dataType": "Bool"}
+      ]
+    }]
+  },
+  {
+    "templateId": "wecon-lx5v-n",
+    "nameEn": "WECON LX5V-N",
+    "descriptionEn": "Enable the Modbus TCP server with the LX5V address map. Battery voltage requires a battery-equipped model.",
+    "name": "维控 LX5V-N",
+    "protocol": "ModbusTcp",
+    "description": "适用于开启 Modbus TCP 从站的 LX5V-N。使用 LX5V 地址映射，带电池机型支持读取电池电压。",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "D0", "address": "HR4096", "dataType": "UInt16"},
+        {"name": "M0", "address": "COIL4096", "dataType": "Bool"},
+        {"name": "最近故障码", "address": "HR20480", "dataType": "UInt16"},
+        {"name": "硬件错误码", "address": "HR20486", "dataType": "UInt16"},
+        {"name": "通信错误码", "address": "HR20487", "dataType": "UInt16"},
+        {"name": "电池电压", "address": "HR20483", "dataType": "UInt16", "multiplier": 0.1, "decimalPlaces": 1, "unit": "V", "description": "SD3，配有电池的机型。"}
+      ]
+    }]
+  },
+  {
+    "templateId": "megmeet-mc200e-mapped",
+    "nameEn": "MEGMEET MC200E (mapped Ethernet)",
+    "descriptionEn": "Requires an existing Modbus TCP server exposing the vendor mapping D0=HR0. Check the meaning of each D register in the PLC project.",
+    "name": "麦格米特 MC200E（网口映射）",
+    "protocol": "ModbusTcp",
+    "description": "仅当现场已有 Modbus TCP 服务端，并按厂家地址表映射 D0=HR0 时适用。D 区是用户数据，请按工程确认。",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "D0", "address": "HR0", "dataType": "UInt16"},
+        {"name": "D1", "address": "HR1", "dataType": "UInt16"},
+        {"name": "D2", "address": "HR2", "dataType": "UInt16"},
+        {"name": "D3", "address": "HR3", "dataType": "UInt16"}
+      ]
+    }]
+  },
+  {
+    "templateId": "rkc-srz-com-me2",
+    "nameEn": "RKC SRZ COM-ME-2",
+    "descriptionEn": "Reads the module identity and CIP status. Slot 0 follows the SRZ mapping configured at the site.",
+    "name": "理化 RKC SRZ COM-ME-2",
+    "protocol": "Plugin",
+    "driverId": "native.rkc-com-me2",
+    "description": "读取模块身份和 CIP 状态。槽 0 配置取决于现场的 SRZ 映射表。",
+    "defaultHost": "",
+    "defaultPort": 44818,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "产品名称", "address": "ProductName", "dataType": "String"},
+        {"name": "厂商编号", "address": "VendorId", "dataType": "UInt16"},
+        {"name": "产品代码", "address": "ProductCode", "dataType": "UInt16"},
+        {"name": "模块状态字", "address": "Status", "dataType": "UInt16"},
+        {"name": "序列号", "address": "SerialNumber", "dataType": "UInt32"},
+        {"name": "槽0映射号", "address": "MAP/0", "dataType": "UInt16"},
+        {"name": "槽0输入数量", "address": "INCOUNT/0", "dataType": "UInt8"},
+        {"name": "槽0输出数量", "address": "OUTCOUNT/0", "dataType": "UInt8"}
+      ]
+    }]
+  },
+  {
+    "templateId": "invt-gd350-ec-tx515",
+    "nameEn": "INVT GD350 + EC-TX515",
+    "descriptionEn": "Requires the EC-TX515 Modbus TCP card. Engineering values use manufacturer scaling; the raw registers remain available.",
+    "name": "英威腾 GD350 + EC-TX515",
+    "protocol": "ModbusTcp",
+    "description": "仅适用于 EC-TX515 Modbus TCP 选件。原始寄存器同步保留，工程值按厂家倍率换算。",
+    "defaultHost": "",
+    "defaultPort": 502,
+    "defaultStation": 1,
+    "groups": [{
+      "name": "设备监测",
+      "tags": [
+        {"name": "运行状态字", "address": "HR8448", "dataType": "UInt16"},
+        {"name": "控制状态字", "address": "HR8449", "dataType": "UInt16"},
+        {"name": "变频器故障码", "address": "HR8450", "dataType": "UInt16"},
+        {"name": "设备识别码", "address": "HR8451", "dataType": "UInt16"},
+        {"name": "运行频率", "address": "HR12288", "dataType": "UInt16", "multiplier": 0.01, "decimalPlaces": 2, "unit": "Hz"},
+        {"name": "设定频率", "address": "HR12289", "dataType": "UInt16", "multiplier": 0.01, "decimalPlaces": 2, "unit": "Hz"},
+        {"name": "母线电压", "address": "HR12290", "dataType": "UInt16", "multiplier": 0.1, "decimalPlaces": 1, "unit": "V"},
+        {"name": "输出电压", "address": "HR12291", "dataType": "UInt16", "multiplier": 1, "decimalPlaces": 0, "unit": "V"},
+        {"name": "输出电流", "address": "HR12292", "dataType": "UInt16", "multiplier": 0.1, "decimalPlaces": 1, "unit": "A"},
+        {"name": "转速", "address": "HR12293", "dataType": "UInt16", "multiplier": 1, "decimalPlaces": 0, "unit": "rpm"},
+        {"name": "输出功率", "address": "HR12294", "dataType": "Int16", "multiplier": 0.1, "decimalPlaces": 1, "unit": "%"},
+        {"name": "输出转矩", "address": "HR12295", "dataType": "Int16", "multiplier": 0.1, "decimalPlaces": 1, "unit": "%"}
+      ]
+    }]
+  }
+]

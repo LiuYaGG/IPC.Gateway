@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <IsPublishable>true</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Secs4Net" Version="3.1.0" />
+    <PackageReference Include="AMQPNetLite" Version="2.5.1" />
+    <ProjectReference Include="..\IPC.Gateway.Core\IPC.Gateway.Core.csproj" Private="false" ExcludeAssets="runtime" />
+    <None Update="IPC.Gateway.EquipmentEventPlugins.ipc-driver.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="licenses/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- Keep the dependency bytes inside the signed driver assembly. Drivers/ is scanned for plugin entry points. -->
+  <Target Name="EmbedDriverDependencies" BeforeTargets="PrepareResources" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ReferenceCopyLocalPaths.Filename)', '^(Amqp\.Net|Secs4Net|CommunityToolkit\.HighPerformance|Microsoft\.Extensions\.(Configuration(\.Abstractions|\.Binder)?|DependencyInjection\.Abstractions|Options(\.ConfigurationExtensions)?|Primitives))$'))">
+        <LogicalName>IPC.Gateway.DriverDependencies.%(ReferenceCopyLocalPaths.Filename).dll</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Type>Non-Resx</Type>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+</Project>

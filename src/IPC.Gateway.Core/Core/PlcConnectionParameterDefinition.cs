@@ -31,6 +31,7 @@ namespace IPC.Plc.Communication.Core
         public bool ReadOnly { get; set; }
         public double? Min { get; set; }
         public double? Max { get; set; }
+        public int? UdpDefaultPort { get; set; }
         public IList<string> Options { get; set; }
     }
 }

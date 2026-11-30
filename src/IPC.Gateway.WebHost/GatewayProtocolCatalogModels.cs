@@ -12,6 +12,7 @@ public sealed class GatewayProtocolCatalogItem
     public string SignatureStatus { get; set; } = string.Empty;
     public string SignatureError { get; set; } = string.Empty;
     public GatewayProtocolCapabilities Capabilities { get; set; } = new GatewayProtocolCapabilities();
+    public IDictionary<string, string> TagAddressExamples { get; set; } = new Dictionary<string, string>();
     public IList<GatewayConnectionParameterDefinition> Parameters { get; set; } = new List<GatewayConnectionParameterDefinition>();
 }
 
@@ -48,5 +49,6 @@ public sealed class GatewayConnectionParameterDefinition
     public bool ReadOnly { get; set; }
     public double? Min { get; set; }
     public double? Max { get; set; }
+    public int? UdpDefaultPort { get; set; }
     public IList<string> Options { get; set; } = new List<string>();
 }

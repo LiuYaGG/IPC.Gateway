@@ -37,6 +37,7 @@ export interface DiagnosticFrame {
 }
 export interface DiagnosticResult {
   writeExecution?: import('./api').PlcWriteExecution
+  modbusUnitId?: number | null
   operation: DiagnosticOperation
   elapsedMs: number
   mode: string

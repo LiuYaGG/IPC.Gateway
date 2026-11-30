@@ -66,6 +66,9 @@ namespace IPC.Plc.Communication.Infrastructure
                 : metadata.GetConnectionParameters();
         }
 
+        public IReadOnlyDictionary<PlcDataType, string> GetTagAddressExamples() =>
+            (_plugin as IProtocolDriverMetadata)?.GetTagAddressExamples() ?? new Dictionary<PlcDataType, string>();
+
         public PlcClientCapabilities GetCapabilities()
         {
             IPlcClientCapabilityProvider? provider = _plugin as IPlcClientCapabilityProvider;

@@ -12,15 +12,17 @@ internal sealed class ModbusUdpMasterAdapter : IModbusMasterAdapter
     private readonly UdpClient _client;
     private readonly byte _unitId;
     private readonly int _timeout;
+    private readonly ModbusDriverOptions _options;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private ushort _transactionId = (ushort)RandomNumberGenerator.GetInt32(1, 65536);
     private bool _disposed;
 
-    public ModbusUdpMasterAdapter(UdpClient client, byte unitId, int timeout)
+    public ModbusUdpMasterAdapter(UdpClient client, byte unitId, int timeout, ModbusDriverOptions options)
     {
         _client = client;
         _unitId = unitId;
+        _options = options;
         _timeout = timeout > 0 ? timeout : 3000;
     }
 
@@ -39,7 +41,7 @@ internal sealed class ModbusUdpMasterAdapter : IModbusMasterAdapter
         var result = new bool[count];
         for (int offset = 0; offset < count;)
         {
-            int length = Math.Min(NModbusMasterAdapter.MaxReadBits, count - offset);
+            int length = Math.Min(_options.MaxReadBits, count - offset);
             byte[] response = await ExchangeAsync(AddressCount(discreteInputs ? (byte)2 : (byte)1, startAddress + offset, length), cancellationToken).ConfigureAwait(false);
             int byteCount = (length + 7) / 8;
             ValidateReadResponse(response, byteCount);
@@ -55,7 +57,7 @@ internal sealed class ModbusUdpMasterAdapter : IModbusMasterAdapter
         var result = new byte[count * 2];
         for (int offset = 0; offset < count;)
         {
-            int length = Math.Min(NModbusMasterAdapter.MaxReadRegisters, count - offset);
+            int length = Math.Min(_options.MaxReadRegisters, count - offset);
             byte[] response = await ExchangeAsync(AddressCount(inputRegisters ? (byte)4 : (byte)3, startAddress + offset, length), cancellationToken).ConfigureAwait(false);
             ValidateReadResponse(response, length * 2);
             response.AsSpan(2).CopyTo(result.AsSpan(offset * 2));
@@ -70,7 +72,7 @@ internal sealed class ModbusUdpMasterAdapter : IModbusMasterAdapter
         ValidateRange(startAddress, values.Length);
         for (int offset = 0; offset < values.Length;)
         {
-            int length = Math.Min(NModbusMasterAdapter.MaxWriteBits, values.Length - offset);
+            int length = Math.Min(_options.MaxWriteBits, values.Length - offset);
             byte[] request;
             if (length == 1) request = AddressCount(5, startAddress + offset, values[offset] ? 0xff00 : 0);
             else
@@ -94,9 +96,9 @@ internal sealed class ModbusUdpMasterAdapter : IModbusMasterAdapter
         ValidateRange(startAddress, data.Length / 2);
         for (int offset = 0; offset < data.Length / 2;)
         {
-            int length = Math.Min(NModbusMasterAdapter.MaxWriteRegisters, data.Length / 2 - offset);
+            int length = Math.Min(_options.MaxWriteRegisters, data.Length / 2 - offset);
             byte[] request;
-            if (length == 1) request = AddressCount(6, startAddress + offset, BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset * 2)));
+            if (length == 1 && !_options.UseMultipleRegisterWrite) request = AddressCount(6, startAddress + offset, BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset * 2)));
             else
             {
                 request = new byte[6 + length * 2];

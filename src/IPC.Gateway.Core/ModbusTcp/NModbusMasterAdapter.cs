@@ -16,13 +16,19 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
 
     private readonly IModbusMaster _master;
     private readonly byte _unitId;
+    private readonly ModbusDriverOptions _options;
     private readonly SemaphoreSlim _operationLock;
     private readonly bool _ownsMaster;
     private readonly bool _ownsOperationLock;
     private bool _disposed;
 
     public NModbusMasterAdapter(IModbusMaster master, byte unitId, int timeoutMilliseconds)
-        : this(master, unitId, timeoutMilliseconds, new SemaphoreSlim(1, 1), true, true)
+        : this(master, unitId, timeoutMilliseconds, new ModbusDriverOptions())
+    {
+    }
+
+    internal NModbusMasterAdapter(IModbusMaster master, byte unitId, int timeoutMilliseconds, ModbusDriverOptions options)
+        : this(master, unitId, timeoutMilliseconds, new SemaphoreSlim(1, 1), true, true, options)
     {
     }
 
@@ -32,10 +38,12 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         int timeoutMilliseconds,
         SemaphoreSlim operationLock,
         bool ownsMaster,
-        bool ownsOperationLock)
+        bool ownsOperationLock,
+        ModbusDriverOptions options)
     {
         _master = master ?? throw new ArgumentNullException(nameof(master));
         _unitId = unitId;
+        _options = options;
         _operationLock = operationLock ?? throw new ArgumentNullException(nameof(operationLock));
         _ownsMaster = ownsMaster;
         _ownsOperationLock = ownsOperationLock;
@@ -58,7 +66,8 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             timeoutMilliseconds,
             operationLock,
             false,
-            false);
+            false,
+            new ModbusDriverOptions());
     }
 
     public bool[] ReadBits(bool discreteInputs, int startAddress, int count)
@@ -72,7 +81,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             int copied = 0;
             while (copied < count)
             {
-                ushort segmentCount = ToUInt16(Math.Min(MaxReadBits, count - copied));
+                ushort segmentCount = ToUInt16(Math.Min(_options.MaxReadBits, count - copied));
                 ushort address = ToUInt16(startAddress + copied);
                 bool[] segment = discreteInputs
                     ? _master.ReadInputs(_unitId, address, segmentCount)
@@ -99,7 +108,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             int copied = 0;
             while (copied < count)
             {
-                ushort segmentCount = ToUInt16(Math.Min(MaxReadRegisters, count - copied));
+                ushort segmentCount = ToUInt16(Math.Min(_options.MaxReadRegisters, count - copied));
                 ushort address = ToUInt16(startAddress + copied);
                 ushort[] segment = inputRegisters
                     ? _master.ReadInputRegisters(_unitId, address, segmentCount)
@@ -126,7 +135,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             int written = 0;
             while (written < values.Length)
             {
-                int segmentCount = Math.Min(MaxWriteBits, values.Length - written);
+                int segmentCount = Math.Min(_options.MaxWriteBits, values.Length - written);
                 ushort address = ToUInt16(startAddress + written);
                 if (segmentCount == 1)
                 {
@@ -182,7 +191,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             while (copied < count)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                ushort segmentCount = ToUInt16(Math.Min(MaxReadBits, count - copied));
+                ushort segmentCount = ToUInt16(Math.Min(_options.MaxReadBits, count - copied));
                 ushort address = ToUInt16(startAddress + copied);
                 bool[] segment = discreteInputs
                     ? await _master.ReadInputsAsync(_unitId, address, segmentCount).ConfigureAwait(false)
@@ -214,7 +223,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             while (copied < count)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                ushort segmentCount = ToUInt16(Math.Min(MaxReadRegisters, count - copied));
+                ushort segmentCount = ToUInt16(Math.Min(_options.MaxReadRegisters, count - copied));
                 ushort address = ToUInt16(startAddress + copied);
                 ushort[] segment = inputRegisters
                     ? await _master.ReadInputRegistersAsync(_unitId, address, segmentCount).ConfigureAwait(false)
@@ -245,7 +254,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             while (written < values.Length)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int segmentCount = Math.Min(MaxWriteBits, values.Length - written);
+                int segmentCount = Math.Min(_options.MaxWriteBits, values.Length - written);
                 ushort address = ToUInt16(startAddress + written);
                 if (segmentCount == 1)
                 {
@@ -284,9 +293,9 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
             while (written < values.Length)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int segmentCount = Math.Min(MaxWriteRegisters, values.Length - written);
+                int segmentCount = Math.Min(_options.MaxWriteRegisters, values.Length - written);
                 ushort address = ToUInt16(startAddress + written);
-                if (segmentCount == 1)
+                if (segmentCount == 1 && !_options.UseMultipleRegisterWrite)
                 {
                     await PlcHaWrite.BeforeSegmentAsync().ConfigureAwait(false);
                     await _master.WriteSingleRegisterAsync(_unitId, address, values[written]).ConfigureAwait(false);
@@ -324,9 +333,9 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         int written = 0;
         while (written < values.Length)
         {
-            int segmentCount = Math.Min(MaxWriteRegisters, values.Length - written);
+            int segmentCount = Math.Min(_options.MaxWriteRegisters, values.Length - written);
             ushort address = ToUInt16(startAddress + written);
-            if (segmentCount == 1)
+            if (segmentCount == 1 && !_options.UseMultipleRegisterWrite)
             {
                 PlcHaWrite.BeforeSegment();
                 _master.WriteSingleRegister(_unitId, address, values[written]);

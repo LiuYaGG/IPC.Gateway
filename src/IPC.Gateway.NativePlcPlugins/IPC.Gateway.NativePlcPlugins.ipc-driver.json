@@ -1,0 +1,6 @@
+{
+  "driverId": "native-plc-protocols",
+  "displayName": "Native PLC Ethernet Drivers",
+  "version": "1.1.0",
+  "minGatewayVersion": "1.0.0"
+}

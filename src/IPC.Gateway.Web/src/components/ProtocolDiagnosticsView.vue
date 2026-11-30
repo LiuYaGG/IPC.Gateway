@@ -50,7 +50,7 @@
         </div>
         <div v-for="(row, i) in visibleRows" :key="i" class="bench-point">
           <a-form-item :label="operation === 'batch' ? (i + 1) + ' · ' + tx('地址') : tx('地址')">
-            <a-input v-model:value="row.address" :maxlength="256" :placeholder="addressHint" />
+            <a-input v-model:value="row.address" :maxlength="256" :placeholder="addressHint(row.dataType)" />
           </a-form-item>
           <a-form-item :label="tx('数据类型')">
             <a-select v-model:value="row.dataType" :options="typeOptions" show-search option-filter-prop="label" />
@@ -78,7 +78,7 @@
         <div class="bench-heading"><h3 id="protocol-result-title">{{ t('本次结果') }}</h3><a-tag v-if="result" :color="outcomeColor(result.outcome)">{{ label(result.outcome) }}</a-tag></div>
         <div class="bench-result-body" role="region" aria-labelledby="protocol-result-title" :tabindex="result ? 0 : undefined">
           <template v-if="result">
-            <div class="bench-meta"><strong>{{ targetSummary }}</strong><span>{{ t(operationText[result.operation]) }} · {{ result.elapsedMs }} ms · {{ label(result.mode) }}</span></div>
+            <div class="bench-meta"><strong>{{ targetSummary }}<template v-if="result.modbusUnitId != null"> · Unit ID {{ result.modbusUnitId }}</template></strong><span>{{ t(operationText[result.operation]) }} · {{ result.elapsedMs }} ms · {{ label(result.mode) }}</span></div>
             <a-alert v-if="result.error" show-icon type="error" :message="t(result.error)" />
             <div v-if="result.items.length" class="result-list">
               <button v-for="(item, i) in result.items" :key="i" type="button" class="result-row" :aria-pressed="selectedIndex === i"
@@ -125,6 +125,9 @@
       <p>{{ t('确认后将按以下参数直接写入目标设备。诊断写入独立于项目标签配置。') }}</p>
       <dl v-if="pendingWrite" class="write-review">
         <dt>{{ t('目标设备') }}</dt><dd>{{ describeTarget(pendingWrite.connection) }}</dd>
+        <template v-if="isNetworkModbus(pendingWrite.connection.protocol)">
+          <dt>Unit ID</dt><dd>{{ effectiveModbusUnitId(pendingWrite.connection) }}</dd>
+        </template>
         <dt>{{ tx('地址') }}</dt><dd>{{ pendingWrite.items[0].address }}</dd>
         <dt>{{ tx('数据类型') }}</dt><dd>{{ pendingWrite.items[0].dataType }} · {{ t('元素个数 / 长度') }} {{ pendingWrite.items[0].elementCount }} · {{ t('元素偏移') }} {{ pendingWrite.items[0].elementOffset }}</dd>
         <dt>{{ t('写入值') }}</dt><dd>{{ pendingWrite.items[0].valueText }}</dd>
@@ -143,7 +146,7 @@ import { tx } from '../i18n'
 import { diagnosticProtocols, runDiagnostic, type DiagnosticOperation, type DiagnosticPoint, type DiagnosticRequest, type DiagnosticResult } from '../protocolDiagnosticsApi'
 import { createDefaultConnection, createDeviceDraft, protocolLabel } from '../utils/deviceDefaults'
 import { PERMISSIONS, usePermissions } from '../utils/permissions'
-import { applyCatalogProtocol } from '../utils/protocolCatalogDefaults'
+import { applyCatalogProtocol, effectiveModbusUnitId, isNetworkModbus } from '../utils/protocolCatalogDefaults'
 import { dataTypeOptionGroups, tagAddressPlaceholder } from '../utils/tagDefaults'
 import { diagnosticText as t, diagnosticCode as label } from '../i18n/protocolDiagnostics'
 import DeviceConnectionFields from './DeviceConnectionFields.vue'
@@ -186,13 +189,13 @@ const deviceOptions = computed(() => canCopyDevice.value ? (props.project?.devic
 })) : [])
 const original = computed(() => source.value === 'existing' ? deviceOptions.value.find(o => o.value === sourceDeviceId.value)?.device : undefined)
 const readyTarget = computed(() => !!driver.value && (source.value === 'manual' || !!original.value))
-const typeOptions = computed(() => dataTypeOptionGroups(device.value.protocol, device.value.connection.driverOptionsJson)
+const typeOptions = computed(() => dataTypeOptionGroups(device.value.protocol, device.value.connection.driverOptionsJson, driver.value)
   .flatMap(group => group.options.map(value => ({ value, label: value }))))
-const addressHint = computed(() => {
+function addressHint(type: string) {
   if (device.value.protocol === 'Dlt6452007') return 'DLT645:000000000001:00010000'
   if (device.value.protocol.startsWith('Cjt188')) return 'CJ188:12345678901234:901F'
-  return tx(tagAddressPlaceholder(device.value.protocol))
-})
+  return tx(tagAddressPlaceholder(device.value.protocol, driver.value, type))
+}
 function newPoint(): DiagnosticPoint {
   const types = typeOptions.value
   return { address: '', dataType: types.find(o => o.value === 'UInt16')?.value ?? types[0]?.value ?? 'Int16', elementCount: 1, elementOffset: 0, valueText: '' }
@@ -280,7 +283,7 @@ function copyDevice(key: string) {
   const drivers = catalog.value.filter(entry => entry.protocol === d?.protocol)
   const item = driverId
     ? drivers.find(entry => entry.driverId.toLowerCase() === driverId.toLowerCase())
-    : drivers.find(entry => entry.builtIn) ?? (drivers.length === 1 ? drivers[0] : undefined)
+    : d?.protocol === 'Plugin' ? undefined : drivers.find(entry => entry.builtIn) ?? (drivers.length === 1 ? drivers[0] : undefined)
   selectedKey.value = item ? driverKey(item) : ''
   device.value = createDeviceDraft()
   if (d && item) {

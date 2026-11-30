@@ -15,19 +15,18 @@ namespace IPC.Plc.Communication.Core
                         Number("timeoutMilliseconds", "超时", "3000", 100, 60000, "ms")
                     };
                 case PlcProtocol.ModbusTcp:
-                    return Network("127.0.0.1", "502", false, new[]
-                    {
-                        Number("rack", "Unit ID", "1", 1, 247, string.Empty),
-                        Select("driverOptions.modbusDataFormat", "数据格式", "ABCD", new[] { "ABCD", "BADC", "CDAB", "DCBA" }, false),
-                        InGroup(Number("driverOptions.maxBatchGapPoints", "批读允许间隔", "2", 0, 64, "点"), "批读优化")
-                    }, "Tcp", false);
                 case PlcProtocol.ModbusUdp:
                     return Network("127.0.0.1", "502", false, new[]
                     {
-                        Number("rack", "Unit ID", "1", 1, 247, string.Empty),
+                        Number("driverOptions.modbusUnitId", "Unit ID", "1", 0, 255, string.Empty),
                         Select("driverOptions.modbusDataFormat", "数据格式", "ABCD", new[] { "ABCD", "BADC", "CDAB", "DCBA" }, false),
+                        InGroup(Number("driverOptions.modbusMaxReadRegisters", "单次最多读寄存器", "125", 1, 125, string.Empty), "Modbus兼容性"),
+                        InGroup(Number("driverOptions.modbusMaxWriteRegisters", "单次最多写寄存器", "123", 1, 123, string.Empty), "Modbus兼容性"),
+                        InGroup(Number("driverOptions.modbusMaxReadBits", "单次最多读位", "2000", 1, 2000, string.Empty), "Modbus兼容性"),
+                        InGroup(Number("driverOptions.modbusMaxWriteBits", "单次最多写位", "1968", 1, 1968, string.Empty), "Modbus兼容性"),
+                        InGroup(Select("driverOptions.modbusSingleRegisterWriteMode", "单寄存器写入", "Auto", new[] { "Auto", "Multiple" }, false), "Modbus兼容性"),
                         InGroup(Number("driverOptions.maxBatchGapPoints", "批读允许间隔", "2", 0, 64, "点"), "批读优化")
-                    }, "Udp", false);
+                    }, protocol == PlcProtocol.ModbusTcp ? "Tcp" : "Udp", false);
                 case PlcProtocol.SiemensS7:
                     return Network("127.0.0.1", "102", false, new[]
                     {

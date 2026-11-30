@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using IPC.Plc.Communication.Core;
 using IPC.Plc.Communication.Infrastructure;
+using IPC.Plc.Communication.ModbusTcp;
 using IPC.Runtime.Engine;
 
 namespace IPC.Runtime.Configuration
@@ -199,6 +200,12 @@ namespace IPC.Runtime.Configuration
             PlcConnectionOptions connection = device.Connection;
             if (device.Protocol == PlcProtocol.VirtualPlc)
                 return;
+
+            if (device.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp)
+            {
+                try { ModbusDriverOptions.ParseNetwork(connection.DriverOptionsJson); }
+                catch (ArgumentException ex) { result.AddError(prefix + " " + ex.Message); }
+            }
 
             if (device.Protocol == PlcProtocol.ModbusTcp ||
                 device.Protocol == PlcProtocol.ModbusUdp ||

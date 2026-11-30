@@ -19,6 +19,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using IPC.Plc.Communication.Core;
 
@@ -27,10 +28,12 @@ namespace IPC.Plc.Communication.Infrastructure
     internal sealed class PlcDriverPluginLoadContext : AssemblyLoadContext
     {
         private readonly AssemblyDependencyResolver _resolver;
+        private readonly string _entryPath;
 
         public PlcDriverPluginLoadContext(string mainAssemblyPath)
             : base("IPC.Gateway.Plugin:" + mainAssemblyPath, true)
         {
+            _entryPath = Path.GetFullPath(mainAssemblyPath);
             _resolver = new AssemblyDependencyResolver(mainAssemblyPath);
         }
 
@@ -39,6 +42,13 @@ namespace IPC.Plc.Communication.Infrastructure
             AssemblyName coreAssemblyName = typeof(IProtocolDriver).Assembly.GetName();
             if (assemblyName.Name == coreAssemblyName.Name)
                 return null;
+
+            // A packaged driver can carry its private dependencies inside its signed assembly.
+            // This keeps vendor libraries out of the top-level driver discovery and trust lists.
+            var entryAssembly = Assemblies.FirstOrDefault(item => !item.IsDynamic && item.Location == _entryPath);
+            using var embedded = entryAssembly?.GetManifestResourceStream("IPC.Gateway.DriverDependencies." + assemblyName.Name + ".dll");
+            if (embedded != null)
+                return LoadFromStream(embedded);
 
             string? assemblyPath = _resolver.ResolveAssemblyToPath(assemblyName);
             if (assemblyPath == null)
@@ -82,9 +92,19 @@ namespace IPC.Plc.Communication.Infrastructure
         protected override nint LoadUnmanagedDll(string unmanagedDllName)
         {
             string? libraryPath = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
-            if (libraryPath == null)
-                return 0;
-            return LoadUnmanagedDllFromPath(libraryPath);
+            if (libraryPath != null)
+                return LoadUnmanagedDllFromPath(libraryPath);
+
+            // Keep target-specific native libraries outside the managed driver inventory.
+            if (unmanagedDllName.IndexOfAny(['/', '\\']) < 0 && !Path.HasExtension(unmanagedDllName))
+            {
+                string file = OperatingSystem.IsWindows() ? unmanagedDllName + ".dll" :
+                    OperatingSystem.IsMacOS() ? "lib" + unmanagedDllName + ".dylib" : "lib" + unmanagedDllName + ".so";
+                string candidate = Path.Combine(Path.GetDirectoryName(_entryPath)!, "native", RuntimeInformation.RuntimeIdentifier, file);
+                if (File.Exists(candidate))
+                    return LoadUnmanagedDllFromPath(candidate);
+            }
+            return 0;
         }
     }
 }

@@ -916,6 +916,7 @@ export interface PlcConnection {
 }
 
 export interface GatewayConnectionParameterDefinition {
+  udpDefaultPort?: number | null;
   key: string;
   label: string;
   parameterType: string;
@@ -934,6 +935,7 @@ export interface GatewayConnectionParameterDefinition {
 }
 
 export interface GatewayProtocolCatalogItem {
+  tagAddressExamples?: Record<string, string>;
   driverId: string;
   displayName: string;
   protocol: string;
@@ -1644,6 +1646,12 @@ export interface GatewayWatchdogConfig {
 }
 
 export interface GatewayDeviceTemplateSummary {
+  nameEn?: string;
+  descriptionEn?: string;
+  driverId: string;
+  defaultPort: number;
+  defaultHost: string;
+  defaultStation?: number | null;
   templateId: string;
   name: string;
   protocol: string;
@@ -1653,6 +1661,8 @@ export interface GatewayDeviceTemplateSummary {
 }
 
 export interface GatewayDeviceTemplateApplyRequest {
+  channelId: string;
+  station?: number;
   deviceName: string;
   host: string;
   port: number;

@@ -1,4 +1,4 @@
-import type { DeviceConfig, GroupConfig, TagAlarmConfig, TagConfig, ScalingConfig, DataCleaningConfig } from '../api'
+import type { DeviceConfig, GatewayProtocolCatalogItem, GroupConfig, TagAlarmConfig, TagConfig, ScalingConfig, DataCleaningConfig } from '../api'
 
 const standardScalarDataTypeOptions = ['Bool', 'Int16', 'UInt16', 'Int32', 'UInt32', 'Float', 'Double', 'String']
 
@@ -150,7 +150,17 @@ function orderedTypes(options: string[], includeUInt8: boolean, uint8Type: strin
   return [...new Set(types)].sort((left, right) => dataTypeOrder.indexOf(left) - dataTypeOrder.indexOf(right))
 }
 
-export function dataTypeOptionGroups(protocol: string, driverOptionsJson = ''): DataTypeOptionGroup[] {
+export function dataTypeOptionGroups(protocol: string, driverOptionsJson = '', driver?: GatewayProtocolCatalogItem | null): DataTypeOptionGroup[] {
+  if (protocol === 'Plugin' && !driver) return []
+  if (driver?.tagAddressExamples && Object.keys(driver.tagAddressExamples).length) {
+    const supported = Object.keys(driver.tagAddressExamples)
+    const order = [...dataTypeOrder, 'Coil', 'DiscreteInput', 'CoilArray', 'DiscreteInputArray']
+    const ordered = [...new Set([...order.filter(type => supported.includes(type)), ...supported])]
+    return [
+      { label: '标量类型', options: ordered.filter(type => !type.endsWith('Array')) },
+      { label: '数组类型', options: ordered.filter(type => type.endsWith('Array')) }
+    ].filter(group => group.options.length > 0)
+  }
   let supportsUInt8Array = uint8ArrayProtocols.has(protocol)
   if (protocol === 'MqttClient') {
     try {
@@ -397,7 +407,10 @@ export function defaultMeterType(protocol: string) {
   return meterTypeOptions(protocol)[0] ?? ''
 }
 
-export function tagAddressPlaceholder(protocol: string) {
+export function tagAddressPlaceholder(protocol: string, driver?: GatewayProtocolCatalogItem | null, type = '') {
+  const example = driver?.tagAddressExamples?.[type]
+  if (example) return example
+  if (protocol === 'Plugin') return '标签地址'
   if (protocol === 'RockwellCip') return '符号标签：Program:MainProgram.TagName、MyArray[0]'
   if (protocol === 'EtherNetIp') return '显式消息：@0x01/1/7、Assembly:100；隐式 I/O：Input:0.0、Output:0'
   if (protocol === 'BeckhoffAds') return '例如：MAIN.Counter、MAIN.Values[0]、GVL.Temperature'

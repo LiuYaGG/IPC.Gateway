@@ -1,4 +1,12 @@
 export const extraEnglish: Record<string, string> = {
+  'Modbus兼容性': 'Modbus compatibility',
+  '单次最多读寄存器': 'Max registers per read',
+  '单次最多写寄存器': 'Max registers per write',
+  '单次最多读位': 'Max bits per read',
+  '单次最多写位': 'Max bits per write',
+  '单寄存器写入': 'Single register write',
+  '自动（FC06）': 'Automatic (FC06)',
+  '强制使用 FC16': 'Always use FC16',
   '跟踪中': 'Tracing',
   '整台设备 · 最近读取记录': 'Entire device · recent reads',
   '整台设备': 'Entire device',
@@ -249,6 +257,9 @@ export const extraEnglish: Record<string, string> = {
   '未加载': 'Not loaded',
   '网关运行时': 'Gateway runtime',
   '看门狗': 'Watchdog',
+  '软件更新': 'Software Updates',
+  '备份与回滚': 'Backup and Rollback',
+  '驱动与兼容性': 'Drivers and Compatibility',
   '开启后，未签名或验证失败的外部驱动直接禁用，内置驱动不受影响。': 'When enabled, unsigned or unverified external drivers are disabled. Built-in drivers are unaffected.',
   '协议驱动验签': 'Protocol driver verification',
   '强制协议驱动验签': 'Require protocol driver signatures',
@@ -352,6 +363,10 @@ export const extraEnglish: Record<string, string> = {
     'Delete channel "{0}" together with its {1} devices, groups and tags?',
   "请先在设备树中选择所属通道，再新增设备":
     "Select the owning channel in the device tree before adding a device",
+  所属通道: "Channel",
+  站号: "Station number",
+  应用模板: "Apply template",
+  请先新增对应协议的通道: "Create a channel for this protocol first",
   "设备所属通道不允许修改。":
     "The owning channel of a device cannot be changed.",
   条采样: "samples",

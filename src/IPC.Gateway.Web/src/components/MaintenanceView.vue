@@ -1,5 +1,5 @@
 ﻿<template>
-  <section class="view-stack maintenance-view">
+  <section class="view-stack maintenance-view" :class="{ 'maintenance-view--drivers': activeTab === 'drivers' }">
     <section class="maintenance-hero">
       <div>
         <p class="eyebrow">Maintenance</p>
@@ -131,738 +131,754 @@
         </p>
       </template>
     </a-alert>
-    <a-card class="panel-card watchdog-panel" size="small">
-      <template #title>
-        <div class="card-header">
-          <div class="detail-title">
-            <span>{{ tx("看门狗与自恢复") }}</span>
-            <small>{{
-              tx(
-                "监控网关运行时、采集调度、MQTT、历史库、规则引擎和 OPC UA Server",
-              )
-            }}</small>
-          </div>
-          <div class="card-actions">
-            <a-tag :color="tagColor(watchdogStateType(watchdog?.state))">
-              {{ tx(statusText(watchdogStateText(watchdog?.state))) }}
-            </a-tag>
-          </div>
-        </div>
-      </template>
-      <section class="watchdog-summary">
-        <div>
-          <span>{{ tx("检查次数") }}</span>
-          <strong>{{ watchdog?.checkCount ?? 0 }}</strong>
-        </div>
-        <div>
-          <span>{{ tx("恢复成功") }}</span>
-          <strong>{{ watchdog?.recoverySuccessCount ?? 0 }}</strong>
-        </div>
-        <div>
-          <span>{{ tx("恢复失败") }}</span>
-          <strong>{{ watchdog?.recoveryFailureCount ?? 0 }}</strong>
-        </div>
-        <div>
-          <span>{{ tx("保护拦截") }}</span>
-          <strong>{{ watchdog?.blockedRecoveryCount ?? 0 }}</strong>
-        </div>
-        <div>
-          <span>{{ tx("最近检查") }}</span>
-          <strong>{{
-            watchdog?.lastCheckTime
-              ? formatDateTime(watchdog.lastCheckTime)
-              : "-"
-          }}</strong>
-        </div>
-        <div>
-          <span>{{ tx("最近恢复") }}</span>
-          <strong>{{
-            watchdog?.lastRecoveryTime
-              ? formatDateTime(watchdog.lastRecoveryTime)
-              : "-"
-          }}</strong>
-        </div>
-      </section>
-      <a-alert
-        v-if="watchdog?.lastIssue"
-        class="watchdog-issue"
-        type="warning"
-        show-icon
-        :closable="false"
-        :message="tx(watchdog.lastIssue)"
-      />
-      <GatewayTable
-        resize-key="components.MaintenanceView.vue.0"
-        :data-source="watchdog?.checks ?? []"
-        :row-key="(_row: any, index: any) => index"
-        size="small"
-        :pagination="false"
-        :columns="
-          localizeColumns([
-            { key: 'column-0', title: tx('状态'), width: '110' },
-            {
-              key: 'column-1',
-              title: tx('检查项'),
-              dataIndex: 'name',
-              width: '140',
-            },
-            {
-              key: 'column-2',
-              title: tx('说明'),
-              dataIndex: 'message',
-              width: '260',
-              ellipsis: true,
-            },
-            { key: 'column-3', title: tx('建议恢复'), width: '100' },
-            { key: 'column-4', title: tx('时间'), width: '170' },
-          ])
-        "
-        :scroll="{ x: 780, y: 220 }"
-      >
-        <template #bodyCell="tableCell">
-          <template v-if="tableCell.column.key === 'column-1'">{{ tx(watchdogCheckLabel(tableCell.record.name)) }}</template>
-          <template v-if="tableCell.column.key === 'column-2'">
-            <span :title="tx(tableCell.record.message)">{{ tx(tableCell.record.message) }}</span>
-          </template>
-          <template v-if="tableCell.column.key === 'column-0'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
+    <a-tabs v-model:active-key="activeTab" class="maintenance-tabs" :animated="false">
+      <a-tab-pane key="updates" :tab="tx('软件更新')">
+        <div class="maintenance-tab-content">
+          <section class="maintenance-layout">
+            <a-card
+              class="panel-card upload-panel"
+              size="small"
+              @dragover.prevent
+              @drop.prevent
             >
-              <a-tag :color="tagColor(watchdogStateType(row.state))">
-                {{ tx(statusText(watchdogStateText(row.state))) }}
-              </a-tag>
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-3'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ row.recoveryRecommended ? tx("是") : tx("否") }}
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-4'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ row.observedTime ? formatDateTime(row.observedTime) : "-" }}
-            </template>
-          </template>
-        </template>
-        <template #emptyText
-          ><a-empty :description="tx(tx('暂无看门狗检查数据'))"
-        /></template>
-      </GatewayTable>
-      <section class="restart-protection">
-        <a-tag
-          :color="
-            tagColor(
-              watchdog?.restartProtection?.recoveryBlocked
-                ? 'danger'
-                : 'success',
-            )
-          "
-        >
-          {{ tx("恢复保护：")
-          }}{{
-            watchdog?.restartProtection?.recoveryBlocked
-              ? tx("拦截中")
-              : tx("正常")
-          }}
-        </a-tag>
-        <a-tag
-          :color="
-            tagColor(
-              watchdog?.restartProtection?.hostRestartBlocked
-                ? 'danger'
-                : 'success',
-            )
-          "
-        >
-          {{ tx("宿主重启保护：")
-          }}{{
-            watchdog?.restartProtection?.hostRestartBlocked
-              ? tx("拦截中")
-              : tx("正常")
-          }}
-        </a-tag>
-        <span
-          >{{ tx("窗口内恢复") }}
-          {{ watchdog?.restartProtection?.recentRecoveryCount ?? 0 }}
-          {{ tx("次") }}</span
-        >
-        <span>
-          {{ tx("宿主重启请求") }}
-          {{ watchdog?.restartProtection?.recentHostRestartRequestCount ?? 0 }}
-          {{ tx("次") }}
-        </span>
-      </section>
-    </a-card>
-    <WatchdogConfigPanel
-      :config="watchdogConfig"
-      :saving="savingWatchdogConfig"
-      :can-save="canEditWatchdog"
-      @save-watchdog-config="persistWatchdogConfig"
-    />
-    <section class="maintenance-grid backup-grid">
-      <a-card class="panel-card" size="small">
-        <template #title>
-          <div class="card-header">
-            <div class="detail-title">
-              <span>{{ tx("项目备份恢复") }}</span>
-              <small>{{ tx("导出或恢复项目、通信和历史配置") }}</small>
-            </div>
-            <div class="card-actions">
-              <a-button v-if="canExportProjectBackup" :loading="backupLoading" @click="downloadProjectBackup">
-                <template #icon>
-                  <span class="ui-icon"><component :is="Download" /></span>
-                </template>
-                {{ tx("导出备份") }}
-              </a-button>
-            </div>
-          </div>
-        </template>
-        <gateway-file-upload
-          v-if="canRestoreProjectBackup"
-          drag
-          accept=".pb"
-          :show-upload-list="false"
-          :disabled="restoreLoading"
-          :on-change="handleRestoreBackup"
-        >
-          <span class="upload-icon ui-icon"><UploadFilled /></span>
-          <div class="el-upload__text">
-            {{ tx("拖入项目备份 Protobuf 文件，或点击选择") }}
-          </div>
-        </gateway-file-upload>
-      </a-card>
-    </section>
-    <section class="maintenance-grid">
-      <a-card class="panel-card" size="small">
-        <template #title>
-          <div class="card-header">
-            <div class="detail-title">
-              <span>{{ tx("版本兼容矩阵") }}</span>
-              <small>{{ tx("网关、配置 schema、插件和协议能力范围") }}</small>
-            </div>
-          </div>
-        </template>
-        <GatewayTable
-          resize-key="components.MaintenanceView.vue.1"
-          :data-source="compatibility?.items ?? []"
-          :row-key="(_row: any, index: any) => index"
-          size="small"
-          :pagination="false"
-          :columns="
-            localizeColumns([
-              {
-                key: 'column-0',
-                title: tx('能力'),
-                dataIndex: 'capability',
-                width: '180',
-                ellipsis: true,
-              },
-              {
-                key: 'column-1',
-                title: tx('当前版本'),
-                dataIndex: 'currentVersion',
-                width: '130',
-              },
-              {
-                key: 'column-2',
-                title: tx('兼容范围'),
-                dataIndex: 'compatibleRange',
-                width: '150',
-                ellipsis: true,
-              },
-              { key: 'column-3', title: tx('状态'), width: '110' },
-            ])
-          "
-          :scroll="{ x: 570, y: 240 }"
-        >
-          <template #bodyCell="tableCell">
-            <template v-if="tableCell.column.key === 'column-3'">
-              <template
-                v-for="{ row } in [
-                  { row: tableCell.record, $index: tableCell.index },
-                ]"
-                :key="tableCell.index"
-              >
-                <a-tag
-                  :color="
-                    tagColor(row.status === 'Compatible' ? 'success' : 'danger')
-                  "
-                >
-                  {{ tx(statusText(row.status)) }}
-                </a-tag>
-              </template>
-            </template>
-          </template>
-          <template #emptyText
-            ><a-empty :description="tx(tx('暂无兼容矩阵'))"
-          /></template>
-        </GatewayTable>
-      </a-card>
-      <a-card class="panel-card" size="small">
-        <template #title>
-          <div class="card-header">
-            <div class="detail-title">
-              <span>{{ tx("协议驱动签名") }}</span>
-              <small>{{
-                tx("内置和外部协议驱动的版本、摘要与签名状态")
-              }}</small>
-            </div>
-          </div>
-        </template>
-        <GatewayTable
-          resize-key="components.MaintenanceView.vue.2"
-          :data-source="drivers"
-          :row-key="(_row: any, index: any) => index"
-          size="small"
-          :pagination="false"
-          :columns="
-            localizeColumns([
-              {
-                key: 'column-0',
-                title: tx('驱动'),
-                dataIndex: 'driverId',
-                width: '160',
-                ellipsis: true,
-              },
-              {
-                key: 'column-1',
-                title: tx('协议'),
-                dataIndex: 'protocol',
-                width: '110',
-              },
-              {
-                key: 'column-2',
-                title: tx('能力'),
-                width: '190',
-                ellipsis: true,
-              },
-              { key: 'column-3', title: tx('签名'), width: '120' },
-              {
-                key: 'column-4',
-                title: tx('签名方'),
-                dataIndex: 'signer',
-                width: '130',
-                ellipsis: true,
-              },
-              { key: 'driver-actions', title: tx('操作'), width: 120, fixed: 'right' },
-            ])
-          "
-          :scroll="{ x: 830, y: 240 }"
-        >
-          <template #bodyCell="tableCell">
-            <template v-if="tableCell.column.key === 'column-1' && !tableCell.record.protocol"><span>{{ tx('未加载') }}</span></template>
-            <template v-if="tableCell.column.key === 'driver-actions'">
-              <a-button v-if="!tableCell.record.builtIn && canSignDriver && !['trusted', 'signed', 'upgradetrusted'].includes((tableCell.record.signatureStatus || '').toLowerCase())" type="link" size="small" @click="openDriverSigning(tableCell.record)">{{ tx('签名') }}</a-button>
-              <span v-else>-</span>
-            </template>
-            <template v-if="tableCell.column.key === 'column-2'">
-              <template
-                v-for="{ row } in [
-                  { row: tableCell.record, $index: tableCell.index },
-                ]"
-                :key="tableCell.index"
-              >
-                {{ tx(driverCapabilityText(row)) }}
-              </template>
-            </template>
-            <template v-if="tableCell.column.key === 'column-3'">
-              <template
-                v-for="{ row } in [
-                  { row: tableCell.record, $index: tableCell.index },
-                ]"
-                :key="tableCell.index"
-              >
-                <a-tag :title="tx(row.signatureError)"
-                  :color="tagColor(driverSignatureType(row.signatureStatus))"
-                >
-                  {{ tx(driverSignatureText(row.signatureStatus)) }}
-                </a-tag>
-              </template>
-            </template>
-          </template>
-          <template #emptyText
-            ><a-empty :description="tx(tx('暂无协议驱动'))"
-          /></template>
-        </GatewayTable>
-      </a-card>
-    </section>
-    <section class="maintenance-layout">
-      <a-card
-        class="panel-card upload-panel"
-        size="small"
-        @dragover.prevent
-        @drop.prevent
-      >
-        <template #title>
-          <div class="card-header">
-            <div class="detail-title">
-              <span>{{ tx("上传升级包") }}</span>
-              <small>{{
-                tx("支持安装包和升级包 zip，上传后先校验清单和 payload")
-              }}</small>
-            </div>
-          </div>
-        </template>
-        <gateway-file-upload
-          drag
-          accept=".zip"
-          :show-upload-list="false"
-          :disabled="!canUpload || uploading"
-          :on-change="handleUploadFile"
-        >
-          <span class="upload-icon ui-icon"><UploadFilled /></span>
-          <div class="el-upload__text">{{ tx("拖入升级包，或点击选择") }}</div>
-          <template #tip>
-            <div class="el-upload__tip">
-              {{
-                formatMessage("文件上限 {0} MB", [
-                  status?.maxPackageMegabytes || 1024,
-                ])
-              }}
-              ·
-              {{
-                canUpload
-                  ? tx(
-                      "包内需要包含清单、payload 目录和文件摘要；生产环境建议启用发布签名",
-                    )
-                  : tx("当前用户没有上传升级包权限")
-              }}
-            </div>
-          </template>
-        </gateway-file-upload>
-      </a-card>
-      <a-card class="panel-card path-panel" size="small">
-        <template #title>
-          <div class="card-header">
-            <div class="detail-title">
-              <span>{{ tx("目录信息") }}</span>
-              <small>{{ tx("离线升级脚本会在维护窗口使用这些路径") }}</small>
-            </div>
-          </div>
-        </template>
-        <a-descriptions :column="1" bordered size="small">
-          <a-descriptions-item :label="tx('运行平台')">
-            {{ status?.runtimeCompatibility?.operatingSystem || '-' }} / {{ status?.runtimeCompatibility?.architecture || '-' }}
-          </a-descriptions-item>
-          <a-descriptions-item :label="tx('安装目录')">{{
-            status?.installDirectory || "-"
-          }}</a-descriptions-item>
-          <a-descriptions-item :label="tx('升级目录')">{{
-            status?.updateDirectory || "-"
-          }}</a-descriptions-item>
-          <a-descriptions-item :label="tx('离线脚本')">{{
-            status?.offlineScriptPath || "-"
-          }}</a-descriptions-item>
-          <a-descriptions-item :label="tx('摘要策略')">
-            {{
-              status?.requirePackageFileDigests ? tx("必需") : tx("兼容旧包")
-            }}
-          </a-descriptions-item>
-          <a-descriptions-item :label="tx('签名策略')">
-            <span class="policy-tags">
-              <a-tag
-                :color="
-                  tagColor(
-                    status?.requirePackageSignature ? 'danger' : 'warning',
-                  )
-                "
-              >
-                {{ status?.requirePackageSignature ? tx("必需") : tx("可选") }}
-              </a-tag>
-              <a-tag
-                :color="
-                  tagColor(
-                    status?.trustedPackagePublicKeyConfigured
-                      ? 'success'
-                      : 'info',
-                  )
-                "
-              >
-                {{
-                  status?.trustedPackagePublicKeyConfigured
-                    ? tx("公钥已配置")
-                    : tx("公钥未配置")
-                }}
-              </a-tag>
-            </span>
-          </a-descriptions-item>
-        </a-descriptions>
-      </a-card>
-    </section>
-    <a-card class="panel-card" size="small">
-      <template #title>
-        <div class="card-header">
-          <div class="detail-title">
-            <span>{{ tx("升级包列表") }}</span>
-            <small>{{
-              tx("仅保留最新 1 个升级包，上传新包后自动清理旧包")
-            }}</small>
-          </div>
-        </div>
-      </template>
-      <GatewayTable
-        resize-key="components.MaintenanceView.vue.3"
-        :loading="loading"
-        :data-source="(status?.packages ?? []).slice(0, 1)"
-        :row-key="(_row: any, index: any) => index"
-        size="small"
-        :pagination="false"
-        :columns="
-          localizeColumns([
-            {
-              key: 'column-0',
-              title: tx('包编号'),
-              dataIndex: 'packageId',
-              width: '180',
-              ellipsis: true,
-            },
-            {
-              key: 'column-1',
-              title: tx('类型'),
-              dataIndex: 'packageType',
-              width: '100',
-            },
-            {
-              key: 'column-2',
-              title: tx('版本'),
-              dataIndex: 'version',
-              width: '130',
-            },
-            { key: 'column-3', title: tx('可信状态'), width: '170' },
-            { key: 'column-4', title: tx('大小'), width: '110' },
-            { key: 'column-5', title: tx('上传时间'), width: '170' },
-            {
-              key: 'column-6',
-              title: 'SHA256',
-              dataIndex: 'sha256',
-              width: '220',
-              ellipsis: true,
-            },
-            {
-              key: 'column-7',
-              title: tx('操作'),
-              width: '150',
-              fixed: 'right',
-            },
-          ])
-        "
-        :scroll="{ x: 1230, y: 300 }"
-      >
-        <template #bodyCell="tableCell">
-          <template v-if="tableCell.column.key === 'column-1'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              <a-tag
-                :color="
-                  tagColor(
-                    row.packageType === 'Install' ? 'success' : 'primary',
-                  )
-                "
-              >
-                {{
-                  row.packageType === "Install" ? tx("安装包") : tx("升级包")
-                }}
-              </a-tag>
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-3'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              <a-tooltip :title="tx(trustStatusDetail(row))" placement="top">
-                <div class="trust-cell">
-                  <a-tag :color="tagColor(trustStatusType(row.trustStatus))">
-                    {{ tx(trustStatusText(row.trustStatus)) }}
-                  </a-tag>
-                  <small>{{ trustSubtext(row) }}</small>
+              <template #title>
+                <div class="card-header">
+                  <div class="detail-title">
+                    <span>{{ tx("上传升级包") }}</span>
+                    <small>{{
+                      tx("支持安装包和升级包 zip，上传后先校验清单和 payload")
+                    }}</small>
+                  </div>
                 </div>
-              </a-tooltip>
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-4'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ formatBytes(row.sizeBytes) }}
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-5'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ formatDateTime(row.uploadedTime) }}
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-7'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              <div class="row-actions">
-                <a-tag v-if="isCurrentPackage(row)" color="success">
-                  {{ tx("已升级") }}
-                </a-tag>
-                <a-button
-                  v-else
-                  size="small"
-                  type="primary"
-                  :disabled="!canPrepare || !canPrepareTrustedPackage(row)"
-                  :loading="preparingId === row.packageId"
-                  @click="preparePackage(row.packageId)"
-                >
-                  <template #icon>
-                    <span class="ui-icon"><component :is="Switch" /></span>
-                  </template>
-                  {{ tx("准备升级") }}
-                </a-button>
+              </template>
+              <gateway-file-upload
+                drag
+                accept=".zip"
+                :show-upload-list="false"
+                :disabled="!canUpload || uploading"
+                :on-change="handleUploadFile"
+              >
+                <span class="upload-icon ui-icon"><UploadFilled /></span>
+                <div class="el-upload__text">{{ tx("拖入升级包，或点击选择") }}</div>
+                <template #tip>
+                  <div class="el-upload__tip">
+                    {{
+                      formatMessage("文件上限 {0} MB", [
+                        status?.maxPackageMegabytes || 1024,
+                      ])
+                    }}
+                    ·
+                    {{
+                      canUpload
+                        ? tx(
+                            "包内需要包含清单、payload 目录和文件摘要；生产环境建议启用发布签名",
+                          )
+                        : tx("当前用户没有上传升级包权限")
+                    }}
+                  </div>
+                </template>
+              </gateway-file-upload>
+            </a-card>
+            <a-card class="panel-card path-panel" size="small">
+              <template #title>
+                <div class="card-header">
+                  <div class="detail-title">
+                    <span>{{ tx("目录信息") }}</span>
+                    <small>{{ tx("离线升级脚本会在维护窗口使用这些路径") }}</small>
+                  </div>
+                </div>
+              </template>
+              <a-descriptions :column="1" bordered size="small">
+                <a-descriptions-item :label="tx('运行平台')">
+                  {{ status?.runtimeCompatibility?.operatingSystem || '-' }} / {{ status?.runtimeCompatibility?.architecture || '-' }}
+                </a-descriptions-item>
+                <a-descriptions-item :label="tx('安装目录')">{{
+                  status?.installDirectory || "-"
+                }}</a-descriptions-item>
+                <a-descriptions-item :label="tx('升级目录')">{{
+                  status?.updateDirectory || "-"
+                }}</a-descriptions-item>
+                <a-descriptions-item :label="tx('离线脚本')">{{
+                  status?.offlineScriptPath || "-"
+                }}</a-descriptions-item>
+                <a-descriptions-item :label="tx('摘要策略')">
+                  {{
+                    status?.requirePackageFileDigests ? tx("必需") : tx("兼容旧包")
+                  }}
+                </a-descriptions-item>
+                <a-descriptions-item :label="tx('签名策略')">
+                  <span class="policy-tags">
+                    <a-tag
+                      :color="
+                        tagColor(
+                          status?.requirePackageSignature ? 'danger' : 'warning',
+                        )
+                      "
+                    >
+                      {{ status?.requirePackageSignature ? tx("必需") : tx("可选") }}
+                    </a-tag>
+                    <a-tag
+                      :color="
+                        tagColor(
+                          status?.trustedPackagePublicKeyConfigured
+                            ? 'success'
+                            : 'info',
+                        )
+                      "
+                    >
+                      {{
+                        status?.trustedPackagePublicKeyConfigured
+                          ? tx("公钥已配置")
+                          : tx("公钥未配置")
+                      }}
+                    </a-tag>
+                  </span>
+                </a-descriptions-item>
+              </a-descriptions>
+            </a-card>
+          </section>
+          <a-card class="panel-card" size="small">
+            <template #title>
+              <div class="card-header">
+                <div class="detail-title">
+                  <span>{{ tx("升级包列表") }}</span>
+                  <small>{{
+                    tx("仅保留最新 1 个升级包，上传新包后自动清理旧包")
+                  }}</small>
+                </div>
               </div>
             </template>
-          </template>
-        </template>
-        <template #emptyText
-          ><a-empty :description="tx(tx('暂无升级包'))"
-        /></template>
-      </GatewayTable>
-    </a-card>
-    <a-card class="panel-card" size="small">
-      <template #title>
-        <div class="card-header">
-          <div class="detail-title">
-            <span>{{ tx("版本回滚") }}</span>
-            <small>{{ tx("升级前自动创建程序快照，仅保留最新 1 个回滚点") }}</small>
-          </div>
+            <GatewayTable
+              resize-key="components.MaintenanceView.vue.3"
+              :loading="loading"
+              :data-source="(status?.packages ?? []).slice(0, 1)"
+              :row-key="(_row: any, index: any) => index"
+              size="small"
+              :pagination="false"
+              :columns="
+                localizeColumns([
+                  {
+                    key: 'column-0',
+                    title: tx('包编号'),
+                    dataIndex: 'packageId',
+                    width: '180',
+                    ellipsis: true,
+                  },
+                  {
+                    key: 'column-1',
+                    title: tx('类型'),
+                    dataIndex: 'packageType',
+                    width: '100',
+                  },
+                  {
+                    key: 'column-2',
+                    title: tx('版本'),
+                    dataIndex: 'version',
+                    width: '130',
+                  },
+                  { key: 'column-3', title: tx('可信状态'), width: '170' },
+                  { key: 'column-4', title: tx('大小'), width: '110' },
+                  { key: 'column-5', title: tx('上传时间'), width: '170' },
+                  {
+                    key: 'column-6',
+                    title: 'SHA256',
+                    dataIndex: 'sha256',
+                    width: '220',
+                    ellipsis: true,
+                  },
+                  {
+                    key: 'column-7',
+                    title: tx('操作'),
+                    width: '150',
+                    fixed: 'right',
+                  },
+                ])
+              "
+              :scroll="{ x: 1230, y: 300 }"
+            >
+              <template #bodyCell="tableCell">
+                <template v-if="tableCell.column.key === 'column-1'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    <a-tag
+                      :color="
+                        tagColor(
+                          row.packageType === 'Install' ? 'success' : 'primary',
+                        )
+                      "
+                    >
+                      {{
+                        row.packageType === "Install" ? tx("安装包") : tx("升级包")
+                      }}
+                    </a-tag>
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-3'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    <a-tooltip :title="tx(trustStatusDetail(row))" placement="top">
+                      <div class="trust-cell">
+                        <a-tag :color="tagColor(trustStatusType(row.trustStatus))">
+                          {{ tx(trustStatusText(row.trustStatus)) }}
+                        </a-tag>
+                        <small>{{ trustSubtext(row) }}</small>
+                      </div>
+                    </a-tooltip>
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-4'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ formatBytes(row.sizeBytes) }}
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-5'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ formatDateTime(row.uploadedTime) }}
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-7'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    <div class="row-actions">
+                      <a-tag v-if="isCurrentPackage(row)" color="success">
+                        {{ tx("已升级") }}
+                      </a-tag>
+                      <a-button
+                        v-else
+                        size="small"
+                        type="primary"
+                        :disabled="!canPrepare || !canPrepareTrustedPackage(row)"
+                        :loading="preparingId === row.packageId"
+                        @click="preparePackage(row.packageId)"
+                      >
+                        <template #icon>
+                          <span class="ui-icon"><component :is="Switch" /></span>
+                        </template>
+                        {{ tx("准备升级") }}
+                      </a-button>
+                    </div>
+                  </template>
+                </template>
+              </template>
+              <template #emptyText
+                ><a-empty :description="tx(tx('暂无升级包'))"
+              /></template>
+            </GatewayTable>
+          </a-card>
         </div>
-      </template>
-      <GatewayTable
-        resize-key="components.MaintenanceView.vue.4"
-        :loading="loading"
-        :data-source="(status?.rollbackPoints ?? []).slice(0, 2)"
-        :row-key="(_row: any, index: any) => index"
-        size="small"
-        :pagination="false"
-        :columns="
-          localizeColumns([
-            {
-              key: 'column-0',
-              title: tx('回滚点'),
-              dataIndex: 'rollbackId',
-              width: '190',
-              ellipsis: true,
-            },
-            {
-              key: 'column-1',
-              title: tx('版本'),
-              dataIndex: 'version',
-              width: '130',
-            },
-            { key: 'column-2', title: tx('文件数'), width: '100' },
-            { key: 'column-3', title: tx('大小'), width: '110' },
-            { key: 'column-4', title: tx('创建时间'), width: '170' },
-            {
-              key: 'column-5',
-              title: tx('快照目录'),
-              dataIndex: 'directory',
-              width: '260',
-              ellipsis: true,
-            },
-            {
-              key: 'column-6',
-              title: tx('操作'),
-              width: '140',
-              fixed: 'right',
-            },
-          ])
-        "
-        :scroll="{ x: 1100, y: 280 }"
-      >
-        <template #bodyCell="tableCell">
-          <template v-if="tableCell.column.key === 'column-2'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ row.fileCount }}
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-3'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ formatBytes(row.sizeBytes) }}
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-4'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              {{ formatDateTime(row.createdTime) }}
-            </template>
-          </template>
-          <template v-if="tableCell.column.key === 'column-6'">
-            <template
-              v-for="{ row } in [
-                { row: tableCell.record, $index: tableCell.index },
-              ]"
-              :key="tableCell.index"
-            >
-              <div class="row-actions">
-                <a-button
-                  size="small"
-                  type="warning"
-                  :disabled="!canRollback"
-                  :loading="preparingId === row.rollbackId"
-                  @click="prepareRollback(row.rollbackId)"
-                >
-                  <template #icon>
-                    <span class="ui-icon"><component :is="RefreshLeft" /></span>
-                  </template>
-                  {{ tx("准备回滚") }}
-                </a-button>
+      </a-tab-pane>
+      <a-tab-pane key="backup" :tab="tx('备份与回滚')">
+        <div class="maintenance-tab-content">
+          <a-card class="panel-card" size="small">
+            <template #title>
+              <div class="card-header">
+                <div class="detail-title">
+                  <span>{{ tx("项目备份恢复") }}</span>
+                  <small>{{ tx("导出或恢复项目、通信和历史配置") }}</small>
+                </div>
+                <div class="card-actions">
+                  <a-button v-if="canExportProjectBackup" :loading="backupLoading" @click="downloadProjectBackup">
+                    <template #icon>
+                      <span class="ui-icon"><component :is="Download" /></span>
+                    </template>
+                    {{ tx("导出备份") }}
+                  </a-button>
+                </div>
               </div>
             </template>
-          </template>
-        </template>
-        <template #emptyText
-          ><a-empty :description="tx(tx('暂无回滚点'))"
-        /></template>
-      </GatewayTable>
-    </a-card>
+            <gateway-file-upload
+              v-if="canRestoreProjectBackup"
+              drag
+              accept=".pb"
+              :show-upload-list="false"
+              :disabled="restoreLoading"
+              :on-change="handleRestoreBackup"
+            >
+              <span class="upload-icon ui-icon"><UploadFilled /></span>
+              <div class="el-upload__text">
+                {{ tx("拖入项目备份 Protobuf 文件，或点击选择") }}
+              </div>
+            </gateway-file-upload>
+          </a-card>
+          <a-card class="panel-card" size="small">
+            <template #title>
+              <div class="card-header">
+                <div class="detail-title">
+                  <span>{{ tx("版本回滚") }}</span>
+                  <small>{{ tx("升级前自动创建程序快照，仅保留最新 1 个回滚点") }}</small>
+                </div>
+              </div>
+            </template>
+            <GatewayTable
+              resize-key="components.MaintenanceView.vue.4"
+              :loading="loading"
+              :data-source="(status?.rollbackPoints ?? []).slice(0, 2)"
+              :row-key="(_row: any, index: any) => index"
+              size="small"
+              :pagination="false"
+              :columns="
+                localizeColumns([
+                  {
+                    key: 'column-0',
+                    title: tx('回滚点'),
+                    dataIndex: 'rollbackId',
+                    width: '190',
+                    ellipsis: true,
+                  },
+                  {
+                    key: 'column-1',
+                    title: tx('版本'),
+                    dataIndex: 'version',
+                    width: '130',
+                  },
+                  { key: 'column-2', title: tx('文件数'), width: '100' },
+                  { key: 'column-3', title: tx('大小'), width: '110' },
+                  { key: 'column-4', title: tx('创建时间'), width: '170' },
+                  {
+                    key: 'column-5',
+                    title: tx('快照目录'),
+                    dataIndex: 'directory',
+                    width: '260',
+                    ellipsis: true,
+                  },
+                  {
+                    key: 'column-6',
+                    title: tx('操作'),
+                    width: '140',
+                    fixed: 'right',
+                  },
+                ])
+              "
+              :scroll="{ x: 1100, y: 280 }"
+            >
+              <template #bodyCell="tableCell">
+                <template v-if="tableCell.column.key === 'column-2'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ row.fileCount }}
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-3'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ formatBytes(row.sizeBytes) }}
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-4'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ formatDateTime(row.createdTime) }}
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-6'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    <div class="row-actions">
+                      <a-button
+                        size="small"
+                        type="warning"
+                        :disabled="!canRollback"
+                        :loading="preparingId === row.rollbackId"
+                        @click="prepareRollback(row.rollbackId)"
+                      >
+                        <template #icon>
+                          <span class="ui-icon"><component :is="RefreshLeft" /></span>
+                        </template>
+                        {{ tx("准备回滚") }}
+                      </a-button>
+                    </div>
+                  </template>
+                </template>
+              </template>
+              <template #emptyText
+                ><a-empty :description="tx(tx('暂无回滚点'))"
+              /></template>
+            </GatewayTable>
+          </a-card>
+        </div>
+      </a-tab-pane>
+      <a-tab-pane key="drivers" :tab="tx('驱动与兼容性')">
+        <div class="maintenance-tab-content">
+          <section class="maintenance-grid">
+            <a-card class="panel-card auto-height-table" size="small">
+              <template #title>
+                <div class="card-header">
+                  <div class="detail-title">
+                    <span>{{ tx("版本兼容矩阵") }}</span>
+                    <small>{{ tx("网关、配置 schema、插件和协议能力范围") }}</small>
+                  </div>
+                </div>
+              </template>
+              <GatewayTable
+                resize-key="components.MaintenanceView.vue.1"
+                :data-source="compatibility?.items ?? []"
+                :row-key="(_row: any, index: any) => index"
+                size="small"
+                :pagination="false"
+                :columns="
+                  localizeColumns([
+                    {
+                      key: 'column-0',
+                      title: tx('能力'),
+                      dataIndex: 'capability',
+                      width: '180',
+                      ellipsis: true,
+                    },
+                    {
+                      key: 'column-1',
+                      title: tx('当前版本'),
+                      dataIndex: 'currentVersion',
+                      width: '130',
+                    },
+                    {
+                      key: 'column-2',
+                      title: tx('兼容范围'),
+                      dataIndex: 'compatibleRange',
+                      width: '150',
+                      ellipsis: true,
+                    },
+                    { key: 'column-3', title: tx('状态'), width: '110' },
+                  ])
+                "
+                :scroll="{ x: 570 }"
+              >
+                <template #bodyCell="tableCell">
+                  <template v-if="tableCell.column.key === 'column-3'">
+                    <template
+                      v-for="{ row } in [
+                        { row: tableCell.record, $index: tableCell.index },
+                      ]"
+                      :key="tableCell.index"
+                    >
+                      <a-tag
+                        :color="
+                          tagColor(row.status === 'Compatible' ? 'success' : 'danger')
+                        "
+                      >
+                        {{ tx(statusText(row.status)) }}
+                      </a-tag>
+                    </template>
+                  </template>
+                </template>
+                <template #emptyText
+                  ><a-empty :description="tx(tx('暂无兼容矩阵'))"
+                /></template>
+              </GatewayTable>
+            </a-card>
+            <a-card class="panel-card auto-height-table" size="small">
+              <template #title>
+                <div class="card-header">
+                  <div class="detail-title">
+                    <span>{{ tx("协议驱动签名") }}</span>
+                    <small>{{
+                      tx("内置和外部协议驱动的版本、摘要与签名状态")
+                    }}</small>
+                  </div>
+                </div>
+              </template>
+              <GatewayTable
+                resize-key="components.MaintenanceView.vue.2"
+                :data-source="drivers"
+                :row-key="(_row: any, index: any) => index"
+                size="small"
+                :pagination="false"
+                :columns="
+                  localizeColumns([
+                    {
+                      key: 'column-0',
+                      title: tx('驱动'),
+                      dataIndex: 'driverId',
+                      width: '160',
+                      ellipsis: true,
+                    },
+                    {
+                      key: 'column-1',
+                      title: tx('协议'),
+                      dataIndex: 'protocol',
+                      width: '110',
+                    },
+                    {
+                      key: 'column-2',
+                      title: tx('能力'),
+                      width: '190',
+                      ellipsis: true,
+                    },
+                    { key: 'column-3', title: tx('签名'), width: '120' },
+                    {
+                      key: 'column-4',
+                      title: tx('签名方'),
+                      dataIndex: 'signer',
+                      width: '130',
+                      ellipsis: true,
+                    },
+                    { key: 'driver-actions', title: tx('操作'), width: 120, fixed: 'right' },
+                  ])
+                "
+                :scroll="{ x: 830 }"
+              >
+                <template #bodyCell="tableCell">
+                  <template v-if="tableCell.column.key === 'column-1' && !tableCell.record.protocol"><span>{{ tx('未加载') }}</span></template>
+                  <template v-if="tableCell.column.key === 'driver-actions'">
+                    <a-button v-if="!tableCell.record.builtIn && canSignDriver && !['trusted', 'signed', 'upgradetrusted'].includes((tableCell.record.signatureStatus || '').toLowerCase())" type="link" size="small" @click="openDriverSigning(tableCell.record)">{{ tx('签名') }}</a-button>
+                    <span v-else>-</span>
+                  </template>
+                  <template v-if="tableCell.column.key === 'column-2'">
+                    <template
+                      v-for="{ row } in [
+                        { row: tableCell.record, $index: tableCell.index },
+                      ]"
+                      :key="tableCell.index"
+                    >
+                      {{ tx(driverCapabilityText(row)) }}
+                    </template>
+                  </template>
+                  <template v-if="tableCell.column.key === 'column-3'">
+                    <template
+                      v-for="{ row } in [
+                        { row: tableCell.record, $index: tableCell.index },
+                      ]"
+                      :key="tableCell.index"
+                    >
+                      <a-tag :title="tx(row.signatureError)"
+                        :color="tagColor(driverSignatureType(row.signatureStatus))"
+                      >
+                        {{ tx(driverSignatureText(row.signatureStatus)) }}
+                      </a-tag>
+                    </template>
+                  </template>
+                </template>
+                <template #emptyText
+                  ><a-empty :description="tx(tx('暂无协议驱动'))"
+                /></template>
+              </GatewayTable>
+            </a-card>
+          </section>
+        </div>
+      </a-tab-pane>
+      <a-tab-pane key="watchdog" :tab="tx('看门狗')">
+        <div class="maintenance-tab-content">
+          <a-card class="panel-card watchdog-panel" size="small">
+            <template #title>
+              <div class="card-header">
+                <div class="detail-title">
+                  <span>{{ tx("看门狗与自恢复") }}</span>
+                  <small>{{
+                    tx(
+                      "监控网关运行时、采集调度、MQTT、历史库、规则引擎和 OPC UA Server",
+                    )
+                  }}</small>
+                </div>
+                <div class="card-actions">
+                  <a-tag :color="tagColor(watchdogStateType(watchdog?.state))">
+                    {{ tx(statusText(watchdogStateText(watchdog?.state))) }}
+                  </a-tag>
+                </div>
+              </div>
+            </template>
+            <section class="watchdog-summary">
+              <div>
+                <span>{{ tx("检查次数") }}</span>
+                <strong>{{ watchdog?.checkCount ?? 0 }}</strong>
+              </div>
+              <div>
+                <span>{{ tx("恢复成功") }}</span>
+                <strong>{{ watchdog?.recoverySuccessCount ?? 0 }}</strong>
+              </div>
+              <div>
+                <span>{{ tx("恢复失败") }}</span>
+                <strong>{{ watchdog?.recoveryFailureCount ?? 0 }}</strong>
+              </div>
+              <div>
+                <span>{{ tx("保护拦截") }}</span>
+                <strong>{{ watchdog?.blockedRecoveryCount ?? 0 }}</strong>
+              </div>
+              <div>
+                <span>{{ tx("最近检查") }}</span>
+                <strong>{{
+                  watchdog?.lastCheckTime
+                    ? formatDateTime(watchdog.lastCheckTime)
+                    : "-"
+                }}</strong>
+              </div>
+              <div>
+                <span>{{ tx("最近恢复") }}</span>
+                <strong>{{
+                  watchdog?.lastRecoveryTime
+                    ? formatDateTime(watchdog.lastRecoveryTime)
+                    : "-"
+                }}</strong>
+              </div>
+            </section>
+            <a-alert
+              v-if="watchdog?.lastIssue"
+              class="watchdog-issue"
+              type="warning"
+              show-icon
+              :closable="false"
+              :message="tx(watchdog.lastIssue)"
+            />
+            <GatewayTable
+              resize-key="components.MaintenanceView.vue.0"
+              :data-source="watchdog?.checks ?? []"
+              :row-key="(_row: any, index: any) => index"
+              size="small"
+              :pagination="false"
+              :columns="
+                localizeColumns([
+                  { key: 'column-0', title: tx('状态'), width: '110' },
+                  {
+                    key: 'column-1',
+                    title: tx('检查项'),
+                    dataIndex: 'name',
+                    width: '140',
+                  },
+                  {
+                    key: 'column-2',
+                    title: tx('说明'),
+                    dataIndex: 'message',
+                    width: '260',
+                    ellipsis: true,
+                  },
+                  { key: 'column-3', title: tx('建议恢复'), width: '100' },
+                  { key: 'column-4', title: tx('时间'), width: '170' },
+                ])
+              "
+              :scroll="{ x: 780, y: 220 }"
+            >
+              <template #bodyCell="tableCell">
+                <template v-if="tableCell.column.key === 'column-1'">{{ tx(watchdogCheckLabel(tableCell.record.name)) }}</template>
+                <template v-if="tableCell.column.key === 'column-2'">
+                  <span :title="tx(tableCell.record.message)">{{ tx(tableCell.record.message) }}</span>
+                </template>
+                <template v-if="tableCell.column.key === 'column-0'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    <a-tag :color="tagColor(watchdogStateType(row.state))">
+                      {{ tx(statusText(watchdogStateText(row.state))) }}
+                    </a-tag>
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-3'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ row.recoveryRecommended ? tx("是") : tx("否") }}
+                  </template>
+                </template>
+                <template v-if="tableCell.column.key === 'column-4'">
+                  <template
+                    v-for="{ row } in [
+                      { row: tableCell.record, $index: tableCell.index },
+                    ]"
+                    :key="tableCell.index"
+                  >
+                    {{ row.observedTime ? formatDateTime(row.observedTime) : "-" }}
+                  </template>
+                </template>
+              </template>
+              <template #emptyText
+                ><a-empty :description="tx(tx('暂无看门狗检查数据'))"
+              /></template>
+            </GatewayTable>
+            <section class="restart-protection">
+              <a-tag
+                :color="
+                  tagColor(
+                    watchdog?.restartProtection?.recoveryBlocked
+                      ? 'danger'
+                      : 'success',
+                  )
+                "
+              >
+                {{ tx("恢复保护：")
+                }}{{
+                  watchdog?.restartProtection?.recoveryBlocked
+                    ? tx("拦截中")
+                    : tx("正常")
+                }}
+              </a-tag>
+              <a-tag
+                :color="
+                  tagColor(
+                    watchdog?.restartProtection?.hostRestartBlocked
+                      ? 'danger'
+                      : 'success',
+                  )
+                "
+              >
+                {{ tx("宿主重启保护：")
+                }}{{
+                  watchdog?.restartProtection?.hostRestartBlocked
+                    ? tx("拦截中")
+                    : tx("正常")
+                }}
+              </a-tag>
+              <span
+                >{{ tx("窗口内恢复") }}
+                {{ watchdog?.restartProtection?.recentRecoveryCount ?? 0 }}
+                {{ tx("次") }}</span
+              >
+              <span>
+                {{ tx("宿主重启请求") }}
+                {{ watchdog?.restartProtection?.recentHostRestartRequestCount ?? 0 }}
+                {{ tx("次") }}
+              </span>
+            </section>
+          </a-card>
+          <WatchdogConfigPanel
+            :config="watchdogConfig"
+            :saving="savingWatchdogConfig"
+            :can-save="canEditWatchdog"
+            @save-watchdog-config="persistWatchdogConfig"
+          />
+        </div>
+      </a-tab-pane>
+    </a-tabs>
     <a-modal
       :open="restartDialog"
       :title="tx('升级与服务重启')"
@@ -970,6 +986,7 @@ import { beginConfigurationSave, endConfigurationSave } from '../utils/configura
 
 const { hasPermission } = usePermissions();
 const props = defineProps<{ account?: string }>();
+const activeTab = ref("updates");
 const loading = ref(false);
 const uploading = ref(false);
 const snapshotLoading = ref(false);
@@ -1661,14 +1678,61 @@ function watchdogStateType(state: string | null | undefined) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.maintenance-grid.backup-grid {
+.maintenance-tabs {
+  min-width: 0;
+}
+
+.maintenance-tab-content {
+  display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
 
 .maintenance-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
   gap: 16px;
+}
+
+.maintenance-view--drivers {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.maintenance-view--drivers > :not(.maintenance-tabs) {
+  flex: none;
+}
+
+.maintenance-view--drivers .maintenance-tabs {
+  flex: 1 0 18rem;
+}
+
+.maintenance-view--drivers :deep(.ant-tabs-content-holder) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.maintenance-view--drivers :deep(.ant-tabs-content),
+.maintenance-view--drivers :deep(.ant-tabs-tabpane-active),
+.maintenance-view--drivers .maintenance-tab-content {
+  height: 100%;
+}
+
+.maintenance-grid > .auto-height-table {
+  flex-direction: column;
+}
+
+.maintenance-grid :deep(.ant-card-head) {
+  flex: none;
+}
+
+.maintenance-grid :deep(.ant-card-body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .maintenance-hero {
@@ -1890,6 +1954,10 @@ function watchdogStateType(state: string | null | undefined) {
 }
 
 @media (max-width: 760px) {
+  .maintenance-view--drivers .maintenance-tabs {
+    flex-basis: 36rem;
+  }
+
   .hero-actions {
     width: 100%;
     margin-left: 0;
@@ -1906,7 +1974,7 @@ function watchdogStateType(state: string | null | undefined) {
   .maintenance-grid,
   .maintenance-layout,
   .watchdog-summary {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

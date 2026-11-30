@@ -1,26 +1,43 @@
-import type { DeviceConfig, GatewayConnectionParameterDefinition, GatewayProtocolCatalogItem } from '../api'
+import type { DeviceConfig, GatewayConnectionParameterDefinition, GatewayProtocolCatalogItem, PlcConnection } from '../api'
 import { applyProtocolDefaults } from './deviceDefaults'
 
 export function applyCatalogProtocol(device: DeviceConfig, item: GatewayProtocolCatalogItem) {
+  const switchingPlugin = item.protocol === 'Plugin' &&
+    (device.protocol !== item.protocol || device.connection.driverId !== item.driverId)
   applyProtocolDefaults(device, item.protocol)
+  if (switchingPlugin) {
+    // Each plugin owns its endpoint, station and driver-specific settings, even though
+    // the host represents all of them with the same Plugin protocol identifier.
+    device.connection.host = ''
+    device.connection.port = 0
+    device.connection.rack = 0
+    device.connection.slot = 0
+    device.connection.transport = 'Tcp'
+    device.connection.driverOptionsJson = '{}'
+  }
   device.connection.protocol = item.protocol
   device.connection.driverId = item.builtIn ? '' : item.driverId
-  applyConnectionParameterDefaults(device.connection, item.parameters)
+  applyConnectionParameterDefaults(device.connection, item.parameters, switchingPlugin)
 }
 
 export function applyConnectionParameterDefaults(
   connection: DeviceConfig['connection'],
-  parameters: GatewayConnectionParameterDefinition[]
+  parameters: GatewayConnectionParameterDefinition[],
+  switchingPlugin = false
 ) {
   for (const parameter of parameters) {
     if (!parameter.key || parameter.defaultValue === '') continue
-    applyConnectionParameterDefault(connection, parameter)
+    // Network Modbus options are optional overrides. Missing values, especially
+    // Unit ID and word order, can intentionally inherit legacy connection fields.
+    if (isNetworkModbus(connection.protocol) && parameter.key.startsWith('driverOptions.modbus')) continue
+    applyConnectionParameterDefault(connection, parameter, switchingPlugin)
   }
 }
 
 function applyConnectionParameterDefault(
   connection: DeviceConfig['connection'],
-  parameter: GatewayConnectionParameterDefinition
+  parameter: GatewayConnectionParameterDefinition,
+  switchingPlugin: boolean
 ) {
   const value = parameter.key === 'driverOptions.finsDataFormat'
     ? (connection.wordOrder === 'LowWordFirst' ? 'CDAB' : 'ABCD')
@@ -36,7 +53,8 @@ function applyConnectionParameterDefault(
   }
 
   const connectionRecord = connection as unknown as Record<string, unknown>
-  if (shouldApplyParameterDefault(connectionRecord[parameter.key], parameter)) {
+  if ((switchingPlugin && ['port', 'rack', 'slot', 'transport', 'wordOrder'].includes(parameter.key)) ||
+      shouldApplyParameterDefault(connectionRecord[parameter.key], parameter)) {
     connectionRecord[parameter.key] = value
   }
 }
@@ -60,7 +78,21 @@ function parseParameterDefault(parameter: GatewayConnectionParameterDefinition) 
   return parameter.defaultValue
 }
 
-function readDriverOptionsJson(json: string) {
+export function isNetworkModbus(protocol: string) {
+  return protocol === 'ModbusTcp' || protocol === 'ModbusUdp'
+}
+
+export function effectiveModbusUnitId(connection: PlcConnection, options = readDriverOptionsJson(connection.driverOptionsJson)) {
+  const explicit = options[findDriverOptionKey(options, 'modbusUnitId')]
+  if (explicit !== undefined && explicit !== null && explicit !== '') return Number(explicit)
+  return Math.max(1, Math.min(247, connection.rack || 1))
+}
+
+export function findDriverOptionKey(options: Record<string, unknown>, name: string) {
+  return Object.keys(options).find(key => key.toLowerCase() === name.toLowerCase()) ?? name
+}
+
+export function readDriverOptionsJson(json: string) {
   try {
     const parsed = JSON.parse(json || '{}')
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}

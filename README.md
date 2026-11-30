@@ -1,8 +1,8 @@
-**在线演示：[IPC Gateway 演示系统](https://liuyagg.github.io/IPC-Gateway-Demo/)**（使用模拟数据，无需连接 PLC）
+**在线演示**：[IPC Gateway 演示系统](https://liuyagg.github.io/IPC-Gateway-Demo/)**（使用模拟数据，无需连接 PLC）
 
-**项目交流：Q 2673904969。
+**项目交流/技术支持**：Q 2673904969。
 
-**教程请关注微信公众号：.NET开源码农
+**教程请关注微信公众号**：.NET开源码农
 
 # IPC Gateway 工业边缘网关
 
@@ -11,6 +11,34 @@ IPC Gateway 面向制造业现场，连接 PLC、仪表和上位系统，将设�
 后端采用 **.NET 10 / ASP.NET Core**，前端采用 **Vue 3 / TypeScript / Ant Design Vue**。支持 Windows 服务、Linux systemd 和 Docker 部署。
 
 [开发文档](docs/文档导航.md) · [架构与目录](docs/架构与目录说明.md) · [发布部署](docs/发布部署指南.md) · [ZIP 升级](docs/ZIP升级操作指南.md) · [双机热备与反向代理](docs/双机热备与防双主及反向代理部署指南.md)
+
+## 支持的协议与驱动
+
+### 随网关提供
+
+| 类别               | 协议与驱动                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 内置驱动           | Modbus TCP、Modbus UDP、DL/T 645-2007、CJ/T 188-2004 / 2018、Virtual PLC（模拟）                                                   |
+| PLC 与工业网络     | 西门子 S7、罗克韦尔 Logix CIP / PCCC、EtherNet/IP（显式消息和周期 I/O）、三菱 MC（3E / 4E）和 MC 1E、欧姆龙 FINS、倍福 TwinCAT ADS |
+| 串口与现场总线     | Modbus RTU / ASCII、三菱 Q/L 串口、CANopen（SLCAN）                                                                                |
+| 上位系统与设备服务 | OPC UA Client、OPC DA（Windows）、MQTT / Sparkplug B 南向订阅、SNMP v1/v2c/v3、BACnet/IP、DNP3 TCP Master                          |
+
+内置驱动随核心提供，其余常规驱动由标准发行包中的 `IPC.Gateway.LegacyProtocolPlugins` 加载。具体传输、数据类型及读写权限以设备型号、固件和驱动能力为准。[发布与平台要求](docs/发布部署指南.md)
+
+### 可选驱动插件
+
+两个可选插件合计提供 **43 个驱动项**。安装到网关的 `Drivers` 目录并通过当前验签策略后，可在设备管理和协议诊断中选择。原生网口插件还提供 **13 张型号点表**。[安装、选型与验收](docs/工厂设备网口驱动与验收.md) · [型号设备模板](docs/型号设备模板.md)
+
+| 插件与设备                        | 协议与驱动                                                                                                                                                                                                                                      |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 原生网口 · PLC                    | 基恩士 KV Host Link、松下 MEWTOCOL-COM / MEWTOCOL-DAT / FP7 MEWTOCOL7-COM、永宏 FACON、丰炜 VS Computer Link、横河 FA-M3 PC Link、GE SRTP / EGD、LS XGT FEnet、TOYOPUC Computer Link、安川 Extended MEMOBUS、富士 MICREX-SX、CIMON Ethernet HMI |
+| 原生网口 · 国产 PLC               | 信捷 XD/XL 内部以太网协议、汇川 Easy Ethernet、台达 AH/AS EtherNet/IP 寄存器对象、维控 LX6 系列 CIP Identity 设备身份读取                                                                                                                       |
+| 原生网口 · 机器人                 | FANUC SNPX/HMI、KUKA EthernetKRL / KukavarProxy / C3 Bridge、安川 Motoman HSES、ABB RWS 1 / 2、优傲 RTDE v2、越疆 V4 Dashboard 和 V3 / V4 实时反馈、节卡 V3 状态反馈                                                                            |
+| 原生网口 · 数控与工装             | FANUC CNC FOCAS2（需厂商 SDK）、MTConnect、Atlas Copco Open Protocol（拧紧结果与曲线）                                                                                                                                                          |
+| 原生网口 · 仪表、变频器与现场总线 | 山武 Azbil NX CPL/TCP、理化 RKC COM-ME-2 EtherNet/IP、英威腾 GD350 EC-TX510 显式读取与周期输入、EtherCAT CoE SDO（Linux IgH）、PROFINET 输入映像（Windows cifX，只读）                                                                          |
+| 设备事件 · 半导体、电子装配与仪器 | SECS-II / GEM Host（HSMS-SS）、IPC-CFX（AMQP 1.0）、IPC-Hermes-9852（垂直监控）、SCPI（LAN Socket）                                                                                                                                             |
+
+[原生 PLC 协议、地址与读写范围](docs/可选原生PLC以太网驱动.md) · [机器人接口](docs/机器人原生网口采集.md) · [半导体、电子装配与仪器接口](docs/半导体电子装配与仪器网口驱动.md)
 
 ## 系统亮点
 
@@ -41,7 +69,7 @@ IPC Gateway 面向制造业现场，连接 PLC、仪表和上位系统，将设�
 | 模块       | 当前能力                                                                                                                                |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | 设备与标签 | 通道、设备、分组、标签管理；按协议配置连接参数；批量导入导出；读写权限与采集周期                                                        |
-| 协议接入   | 西门子 S7、罗克韦尔 CIP/PCCC、Modbus TCP/UDP/RTU/ASCII、三菱、欧姆龙、ADS、OPC UA/DA、仪表及其他插件驱动                                |
+| 协议接入   | 支持默认发行驱动与可选协议插件。详见[支持的协议与驱动](#支持的协议与驱动)                                                               |
 | 采集调度   | 设备隔离、批读、超时、失败恢复探测、背压与队列监控；异常点位和设备诊断；万点以下秒级响应                                                |
 | 数据类型   | 标量、字符串、数组；按协议展示支持的类型；原始值与当前值查看、完整值抽屉                                                                |
 | 数据处理   | 缩放、单位转换、死区、重复值与毛刺过滤、枚举映射、压缩、采样、补点和聚合                                                                |
@@ -53,9 +81,6 @@ IPC Gateway 面向制造业现场，连接 PLC、仪表和上位系统，将设�
 | 账号与权限 | 人员、角色、页面和操作权限，密码策略、登录锁定、API Token 与证书状态                                                                    |
 | 运维升级   | 看门狗与单机自恢复、售后快照、安装包、ZIP 升级和程序回滚                                                                                |
 | 界面体验   | 黑色菜单、浅蓝背景、白色卡片；中英文切换记忆；表格分页、列宽调整和固定操作列                                                            |
-
-系统已移除商业授权校验。驱动签名与升级包摘要/签名用于完整性及来源校验，不属于商业授权。
-各协议的可用数据类型、批读方式和平台支持以驱动能力及目标环境为准。
 
 ## 系统界面
 
@@ -93,11 +118,13 @@ ipc.gateway/
 ├── src/                       产品源码与前端
 │   ├── IPC.Gateway.Core/
 │   ├── IPC.Gateway.DataProcessing/
+│   ├── IPC.Gateway.EquipmentEventPlugins/
 │   ├── IPC.Gateway.FlowRules/
 │   ├── IPC.Gateway.Inference/
 │   ├── IPC.Gateway.LegacyProtocolPlugins/
 │   ├── IPC.Gateway.Maintenance/
 │   ├── IPC.Gateway.Mqtt/
+│   ├── IPC.Gateway.NativePlcPlugins/
 │   ├── IPC.Gateway.Scripting/
 │   ├── IPC.Gateway.Watchdog/
 │   ├── IPC.Gateway.Web/
@@ -162,6 +189,7 @@ dotnet run --project src/IPC.Gateway.WebHost/IPC.Gateway.WebHost.csproj
 | 场景                 | 中文入口                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------- |
 | 生成安装/升级 ZIP    | [生成安装升级包](script/windows/生成安装升级包.ps1)                                     |
+| 生成可选驱动 ZIP     | [生成可选网口驱动包](script/windows/生成可选网口驱动包.ps1)                             |
 | Windows 服务         | [安装](script/windows/安装Windows服务.ps1) / [卸载](script/windows/卸载Windows服务.ps1) |
 | Windows 离线升级     | [执行离线升级](script/windows/执行离线升级.ps1)                                         |
 | Linux systemd        | [发布](script/linux/发布Linux服务.sh) / [卸载](script/linux/卸载Linux服务.sh)           |

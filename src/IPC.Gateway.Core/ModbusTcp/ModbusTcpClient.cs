@@ -63,7 +63,7 @@ namespace IPC.Plc.Communication.ModbusTcp
                 throw new ArgumentNullException("options");
             _options = options;
             _protocol = protocol;
-            _driverOptions = ModbusDriverOptions.Parse(options.DriverOptionsJson);
+            _driverOptions = ModbusDriverOptions.ParseNetwork(options.DriverOptionsJson);
         }
 
         public bool IsConnected
@@ -97,7 +97,7 @@ namespace IPC.Plc.Communication.ModbusTcp
                 {
                     udp.Connect(new System.Net.IPEndPoint(addresses[0], port));
                     _udpClient = udp;
-                    _adapter = new ModbusUdpMasterAdapter(udp, GetUnitId(), _options.TimeoutMilliseconds);
+                    _adapter = new ModbusUdpMasterAdapter(udp, GetUnitId(), _options.TimeoutMilliseconds, _driverOptions);
                 }
                 catch { udp.Dispose(); _udpClient = null; _adapter = null; throw; }
                 return;
@@ -300,8 +300,8 @@ namespace IPC.Plc.Communication.ModbusTcp
                 ReadRegisters = ReadRegisters,
                 GetTypeCode = GetTypeCode,
                 GetTypeName = GetTypeName,
-                MaxReadBits = MaxReadCoils,
-                MaxReadRegisters = MaxReadRegisters,
+                MaxReadBits = _driverOptions.MaxReadBits,
+                MaxReadRegisters = _driverOptions.MaxReadRegisters,
                 MaxGapPoints = _driverOptions.MaxBatchGapPoints,
                 DataFormat = _driverOptions.ResolveDataFormat(_options.WordOrder)
             });
@@ -318,8 +318,8 @@ namespace IPC.Plc.Communication.ModbusTcp
                 ReadRegistersAsync = ReadRegistersAsync,
                 GetTypeCode = GetTypeCode,
                 GetTypeName = GetTypeName,
-                MaxReadBits = MaxReadCoils,
-                MaxReadRegisters = MaxReadRegisters,
+                MaxReadBits = _driverOptions.MaxReadBits,
+                MaxReadRegisters = _driverOptions.MaxReadRegisters,
                 MaxGapPoints = _driverOptions.MaxBatchGapPoints,
                 DataFormat = _driverOptions.ResolveDataFormat(_options.WordOrder)
             }, cancellationToken).ConfigureAwait(false);
@@ -938,7 +938,7 @@ namespace IPC.Plc.Communication.ModbusTcp
             var capture = PlcDiagnosticTrace.Current;
             IModbusMaster master = capture == null ? factory.CreateMaster(client) :
                 factory.CreateIpMaster(new ModbusDiagnosticStream(new NModbus.IO.TcpClientAdapter(client), capture));
-            return new NModbusMasterAdapter(master, GetUnitId(), _options.TimeoutMilliseconds);
+            return new NModbusMasterAdapter(master, GetUnitId(), _options.TimeoutMilliseconds, _driverOptions);
         }
 
         private IModbusMasterAdapter GetAdapter()
@@ -959,13 +959,7 @@ namespace IPC.Plc.Communication.ModbusTcp
             return _stream ?? throw new IOException("Modbus TCP stream is not connected.");
         }
 
-        private byte GetUnitId()
-        {
-            int unitId = _options.Rack <= 0 ? 1 : _options.Rack;
-            if (unitId > 247)
-                unitId = 247;
-            return (byte)unitId;
-        }
+        private byte GetUnitId() => _driverOptions.ResolveNetworkUnitId(_options.Rack);
 
         private ushort NextTransactionId()
         {

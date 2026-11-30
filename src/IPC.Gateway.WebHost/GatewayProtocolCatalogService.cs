@@ -42,6 +42,7 @@ public sealed class GatewayProtocolCatalogService
             SignatureStatus = driver.SignatureStatus,
             SignatureError = driver.SignatureError,
             Capabilities = ToCapabilities(driver.Capabilities),
+            TagAddressExamples = driver.TagAddressExamples.ToDictionary(entry => entry.Key.ToString(), entry => entry.Value),
             Parameters = driver.ConnectionParameters.Select(ToParameter).ToList()
         };
     }
@@ -84,6 +85,7 @@ public sealed class GatewayProtocolCatalogService
             ReadOnly = parameter.ReadOnly,
             Min = parameter.Min,
             Max = parameter.Max,
+            UdpDefaultPort = parameter.UdpDefaultPort,
             Options = parameter.Options == null ? new List<string>() : new List<string>(parameter.Options)
         };
     }

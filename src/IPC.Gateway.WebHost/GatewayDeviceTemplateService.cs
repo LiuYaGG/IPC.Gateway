@@ -1,25 +1,33 @@
 using IPC.Gateway.Core.Application.Gateway;
 using IPC.Gateway.Core.Application.Gateway.Contracts;
+using IPC.Plc.Communication.Infrastructure;
+using System.Text.Json;
 
 namespace IPC.Gateway.WebHost;
 
 public sealed class GatewayDeviceTemplateService
 {
     private readonly IGatewayApplicationService _gateway;
-    private readonly IReadOnlyList<DeviceTemplateDefinition> _templates;
+    private static readonly IReadOnlyList<DeviceTemplateDefinition> BuiltIn = CreateTemplates();
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public GatewayDeviceTemplateService(IGatewayApplicationService gateway)
     {
         _gateway = gateway;
-        _templates = CreateTemplates();
     }
 
     public IReadOnlyList<GatewayDeviceTemplateSummary> ListTemplates()
     {
-        return _templates.Select(template => new GatewayDeviceTemplateSummary
+        return GetTemplates().Select(template => new GatewayDeviceTemplateSummary
         {
+            DriverId = template.DriverId,
+            DefaultPort = template.DefaultPort,
+            DefaultHost = template.DefaultHost,
+            DefaultStation = template.DefaultStation,
             TemplateId = template.TemplateId,
             Name = template.Name,
+            NameEn = template.NameEn,
+            DescriptionEn = template.DescriptionEn,
             Protocol = template.Protocol,
             Description = template.Description,
             GroupCount = template.Groups.Count,
@@ -29,19 +37,29 @@ public sealed class GatewayDeviceTemplateService
 
     public GatewayDeviceTemplateApplyResult Apply(string templateId, GatewayDeviceTemplateApplyRequest request)
     {
-        DeviceTemplateDefinition template = _templates.FirstOrDefault(item => string.Equals(item.TemplateId, templateId, StringComparison.OrdinalIgnoreCase))
+        DeviceTemplateDefinition template = GetTemplates().FirstOrDefault(item => string.Equals(item.TemplateId, templateId, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("Device template was not found: " + templateId);
         request ??= new GatewayDeviceTemplateApplyRequest();
+        if (string.IsNullOrWhiteSpace(request.Host) && string.IsNullOrWhiteSpace(template.DefaultHost))
+            throw new ArgumentException("请输入设备主机地址。");
 
-        ProjectConfigurationDto project = _gateway.GetProject();
         string deviceName = string.IsNullOrWhiteSpace(request.DeviceName) ? template.Name : request.DeviceName.Trim();
-        if (project.Devices.Any(item => string.Equals(item.Name, deviceName, StringComparison.OrdinalIgnoreCase)))
+        if (_gateway.GetDevices().Any(item => string.Equals(item.Name, deviceName, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Device already exists: " + deviceName);
 
-        DeviceConfigurationDto device = CreateDevice(template, request, deviceName);
-        project.Devices.Add(device);
-        ProjectConfigurationDto saved = _gateway.SaveProject(ToSaveCommand(project));
-        DeviceConfigurationDto savedDevice = saved.Devices.FirstOrDefault(item => string.Equals(item.Name, deviceName, StringComparison.OrdinalIgnoreCase)) ?? device;
+        if (request.Port is < 0 or > 65535 || request.Station is < 0 or > 255)
+            throw new ArgumentException("端口或站号超出范围。");
+        if (template.DefaultStation.HasValue && template.Protocol != "ModbusTcp" && request.Station == 0)
+            throw new ArgumentException("此设备的站号从 1 开始。");
+        var compatible = _gateway.GetChannels().Where(channel =>
+            string.Equals(channel.Protocol, template.Protocol, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrEmpty(template.DriverId) || string.Equals(channel.DriverId, template.DriverId, StringComparison.OrdinalIgnoreCase))).ToList();
+        var channel = string.IsNullOrWhiteSpace(request.ChannelId) ? compatible.FirstOrDefault() :
+            compatible.FirstOrDefault(c => string.Equals(c.Id, request.ChannelId, StringComparison.OrdinalIgnoreCase));
+        if (channel == null && (!string.IsNullOrWhiteSpace(request.ChannelId) || !BuiltIn.Contains(template)))
+            throw new ArgumentException("请先创建并选择与模板协议、驱动一致的通道。");
+        var device = CreateDevice(template, request, deviceName, channel);
+        DeviceConfigurationDto savedDevice = _gateway.AddDevice(device);
 
         return new GatewayDeviceTemplateApplyResult
         {
@@ -51,12 +69,14 @@ public sealed class GatewayDeviceTemplateService
         };
     }
 
-    private static DeviceConfigurationDto CreateDevice(DeviceTemplateDefinition template, GatewayDeviceTemplateApplyRequest request, string deviceName)
+    private static SaveDeviceConfigurationCommand CreateDevice(DeviceTemplateDefinition template, GatewayDeviceTemplateApplyRequest request, string deviceName, ChannelConfigurationDto? channel)
     {
         int scanRate = request.DefaultScanRateMs <= 0 ? 1000 : request.DefaultScanRateMs;
-        DeviceConfigurationDto device = new DeviceConfigurationDto
+        int? station = request.Station ?? template.DefaultStation;
+        var device = new SaveDeviceConfigurationCommand
         {
             Id = Guid.NewGuid().ToString("N"),
+            ChannelId = channel?.Id ?? string.Empty,
             Name = deviceName,
             Protocol = template.Protocol,
             Enabled = true,
@@ -66,6 +86,11 @@ public sealed class GatewayDeviceTemplateService
             Connection = new PlcConnectionDto
             {
                 Protocol = template.Protocol,
+                DriverId = channel?.DriverId ?? template.DriverId,
+                Rack = station ?? 0,
+                DriverOptionsJson = template.Protocol == "ModbusTcp" && station.HasValue
+                    ? JsonSerializer.Serialize(new { modbusUnitId = station.Value })
+                    : string.Empty,
                 Host = string.IsNullOrWhiteSpace(request.Host) ? template.DefaultHost : request.Host.Trim(),
                 Port = request.Port > 0 ? request.Port : template.DefaultPort,
                 TimeoutMilliseconds = 3000
@@ -74,7 +99,8 @@ public sealed class GatewayDeviceTemplateService
 
         foreach (DeviceTemplateGroup group in template.Groups)
         {
-            string groupName = string.IsNullOrWhiteSpace(request.GroupName) ? group.Name : request.GroupName.Trim();
+            string groupName = string.IsNullOrWhiteSpace(request.GroupName) ? group.Name :
+                template.Groups.Count == 1 ? request.GroupName.Trim() : request.GroupName.Trim() + "_" + group.Name;
             GroupConfigurationDto targetGroup = new GroupConfigurationDto
             {
                 Id = Guid.NewGuid().ToString("N"),
@@ -106,21 +132,17 @@ public sealed class GatewayDeviceTemplateService
             Enabled = true,
             MqttPublishEnabled = true,
             Unit = source.Unit,
+            Scaling = new ScalingConfigurationDto { Enabled = source.Multiplier != 1, Multiplier = source.Multiplier, DecimalPlaces = source.DecimalPlaces },
             PointCode = source.PointCode,
             Description = source.Description
         };
     }
 
-    private static SaveProjectConfigurationCommand ToSaveCommand(ProjectConfigurationDto project)
+    private static IEnumerable<DeviceTemplateDefinition> GetTemplates()
     {
-        return new SaveProjectConfigurationCommand
-        {
-            ProjectId = project.ProjectId,
-            Name = project.Name,
-            Devices = project.Devices,
-            Rules = project.Rules,
-            FlowRules = project.FlowRules
-        };
+        return BuiltIn.Concat(PlcDriverPluginRegistry.GetDeviceTemplateCatalogs().SelectMany(catalog =>
+            JsonSerializer.Deserialize<List<DeviceTemplateDefinition>>(catalog, Json) ?? []))
+            .DistinctBy(template => template.TemplateId, StringComparer.OrdinalIgnoreCase);
     }
 
     private static IReadOnlyList<DeviceTemplateDefinition> CreateTemplates()
@@ -156,13 +178,16 @@ public sealed class GatewayDeviceTemplateService
 
     private static DeviceTemplateTag Tag(string name, string address, string dataType, string accessMode, string unit, string pointCode, string description)
     {
-        return new DeviceTemplateTag(name, address, dataType, accessMode, unit, pointCode, description);
+        return new DeviceTemplateTag(name, address, dataType == "Boolean" ? "Bool" : dataType,
+            accessMode == "Read" ? "ReadOnly" : accessMode, unit, pointCode, description);
     }
 }
 
-internal sealed record DeviceTemplateDefinition(string TemplateId, string Name, string Protocol, string Description, string DefaultHost, int DefaultPort)
+internal sealed record DeviceTemplateDefinition(string TemplateId, string Name, string Protocol, string Description, string DefaultHost, int DefaultPort, string DriverId = "", int? DefaultStation = null)
 {
-    public IList<DeviceTemplateGroup> Groups { get; } = new List<DeviceTemplateGroup>();
+    public string NameEn { get; init; } = string.Empty;
+    public string DescriptionEn { get; init; } = string.Empty;
+    public IList<DeviceTemplateGroup> Groups { get; init; } = new List<DeviceTemplateGroup>();
 
     public DeviceTemplateDefinition AddGroup(string name, IEnumerable<DeviceTemplateTag> tags)
     {
@@ -173,4 +198,4 @@ internal sealed record DeviceTemplateDefinition(string TemplateId, string Name, 
 
 internal sealed record DeviceTemplateGroup(string Name, IList<DeviceTemplateTag> Tags);
 
-internal sealed record DeviceTemplateTag(string Name, string Address, string DataType, string AccessMode, string Unit, string PointCode, string Description);
+internal sealed record DeviceTemplateTag(string Name, string Address, string DataType, string AccessMode = "ReadOnly", string Unit = "", string PointCode = "", string Description = "", double Multiplier = 1, int DecimalPlaces = 2);
