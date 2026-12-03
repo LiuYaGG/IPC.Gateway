@@ -120,7 +120,7 @@ internal static class ProtocolDiagnosticEndpoints
             ? "bus|" + connection.Host.Trim()
             : $"{connection.Protocol}|{connection.Host.Trim()}|{connection.Port}");
 
-    private static string? Validate(ProtocolDiagnosticRequest request)
+    internal static string? Validate(ProtocolDiagnosticRequest request)
     {
         var c = request.Connection;
         if (c == null || !Enum.IsDefined(c.Protocol) || !Enum.IsDefined(c.Transport) ||

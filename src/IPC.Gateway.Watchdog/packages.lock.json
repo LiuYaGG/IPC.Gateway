@@ -480,8 +480,8 @@
       "ipc.gateway.core": {
         "type": "Project",
         "dependencies": {
-          "IPC.Gateway.DataProcessing": "[2026.11.25.1651, )",
-          "IPC.Gateway.Mqtt": "[2026.11.25.1651, )",
+          "IPC.Gateway.DataProcessing": "[2026.12.3.936, )",
+          "IPC.Gateway.Mqtt": "[2026.12.3.936, )",
           "Microsoft.Data.SqlClient": "[7.0.1, )",
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.8, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.8, )",

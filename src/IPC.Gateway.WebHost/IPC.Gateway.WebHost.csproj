@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\IPC.Gateway.Ai\IPC.Gateway.Ai.csproj" />
     <ProjectReference Include="..\IPC.Gateway.Core\IPC.Gateway.Core.csproj" />
     <ProjectReference Include="..\IPC.Gateway.HighAvailability\IPC.Gateway.HighAvailability.csproj" />
     <ProjectReference Include="..\IPC.Gateway.Arbiter\IPC.Gateway.Arbiter.csproj" />
@@ -18,13 +19,20 @@
     <ProjectReference Include="..\IPC.Gateway.Inference\IPC.Gateway.Inference.csproj" />
     <ProjectReference Include="..\IPC.Gateway.Scripting\IPC.Gateway.Scripting.csproj" />
     <ProjectReference Include="..\IPC.Gateway.Watchdog\IPC.Gateway.Watchdog.csproj" />
+    <!-- Restore the catalog plugin as a separate process. The bundle target selects its runtime. -->
     <ProjectReference Include="..\IPC.Gateway.LegacyProtocolPlugins\IPC.Gateway.LegacyProtocolPlugins.csproj" ReferenceOutputAssembly="false" Condition="'$(IncludeCommercialDriverPlugin)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.9" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.9" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="GatewayAiMcpPackages.requirements.txt" LogicalName="GatewayAiMcpPackages.requirements.txt" />
   </ItemGroup>
 
   <ItemGroup>
@@ -75,5 +83,6 @@
                              Condition="'%(ResolvedFileToPublish.FullPath)' == '$(WitnessExamplePath)'" />
     </ItemGroup>
   </Target>
+
 
 </Project>

@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="src/IPC.Gateway.Ai/IPC.Gateway.Ai.csproj" />
   <Project Path="src/IPC.Gateway.Arbiter/IPC.Gateway.Arbiter.csproj" />
   <Project Path="src/IPC.Gateway.HaSetup/IPC.Gateway.HaSetup.csproj" />
   <Project Path="src/IPC.Gateway.HaSetup/Provisioning/IPC.Gateway.HaProvisioning.csproj" />

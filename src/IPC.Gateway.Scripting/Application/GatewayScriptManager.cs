@@ -51,11 +51,20 @@ public sealed partial class GatewayScriptManager
     }
 
     /// <summary>
+    /// 获取用于编辑的单个数据库连接。调用方负责检查数据库管理权限。
+    /// </summary>
+    public async Task<ScriptDatabaseConnectionDefinition?> GetConnectionForEditAsync(string id, CancellationToken cancellationToken = default)
+    {
+        ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
+        return document.Connections.FirstOrDefault(connection => SameId(connection.Id, id))?.Clone();
+    }
+
+    /// <summary>
     /// 新增或更新一个数据库连接，并在空密码输入时保留原连接字符串。
     /// </summary>
     public async Task<ScriptDatabaseConnectionDefinition> SaveConnectionAsync(
         ScriptDatabaseConnectionDefinition input,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -63,6 +72,7 @@ public sealed partial class GatewayScriptManager
         {
             ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
             ScriptDatabaseConnectionDefinition? existing = document.Connections.FirstOrDefault(item => SameId(item.Id, input.Id));
+            EnsureRevision(expectedUpdatedUtc, existing?.UpdatedUtc);
             ScriptDatabaseConnectionDefinition saved = input.Clone();
             saved.Id = NormalizeOrCreateId(saved.Id);
             saved.Name = RequireText(saved.Name, "数据库连接名称");
@@ -87,12 +97,14 @@ public sealed partial class GatewayScriptManager
     /// <summary>
     /// 删除未被写入目标引用的数据库连接。
     /// </summary>
-    public async Task DeleteConnectionAsync(string id, CancellationToken cancellationToken = default)
+    public async Task DeleteConnectionAsync(string id, CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null)
     {
         await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
+            if (expectedUpdatedUtc != null)
+                EnsureRevision(expectedUpdatedUtc, document.Connections.FirstOrDefault(item => SameId(item.Id, id))?.UpdatedUtc);
             if (document.Targets.Any(item => SameId(item.ConnectionId, id)))
                 throw new InvalidOperationException("该数据库连接仍被写入目标引用，不能删除。");
             RemoveRequired(document.Connections, id, item => item.Id, "数据库连接");
@@ -109,32 +121,22 @@ public sealed partial class GatewayScriptManager
     /// </summary>
     public async Task<ScriptDatabaseWriteTarget> SaveTargetAsync(
         ScriptDatabaseWriteTarget input,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null,
+        DateTimeOffset? expectedConnectionUpdatedUtc = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
-            ScriptDatabaseWriteTarget saved = input.Clone();
+            if (expectedUpdatedUtc != null)
+                EnsureRevision(expectedUpdatedUtc, document.Targets.FirstOrDefault(item => SameId(item.Id, input.Id))?.UpdatedUtc);
+            ScriptDatabaseWriteTarget saved = NormalizeWriteTarget(input);
             saved.Id = NormalizeOrCreateId(saved.Id);
-            saved.Name = RequireText(saved.Name, "写入目标名称");
-            saved.ConnectionId = RequireText(saved.ConnectionId, "数据库连接");
-            if (!document.Connections.Any(item => SameId(item.Id, saved.ConnectionId)))
+            var connection = document.Connections.FirstOrDefault(item => SameId(item.Id, saved.ConnectionId));
+            EnsureRevision(expectedConnectionUpdatedUtc, connection?.UpdatedUtc);
+            if (connection == null)
                 throw new InvalidOperationException("选择的数据库连接不存在。");
-            saved.Table = ValidateIdentifier(saved.Table, "数据表");
-            saved.Schema = string.IsNullOrWhiteSpace(saved.Schema) ? string.Empty : ValidateIdentifier(saved.Schema, "架构");
-            saved.AllowedColumns = NormalizeIdentifiers(saved.AllowedColumns, "允许字段");
-            saved.KeyColumns = NormalizeIdentifiers(saved.KeyColumns, "更新键");
-            if (saved.AllowedColumns.Count == 0)
-                throw new InvalidOperationException("至少配置一个允许写入字段。");
-            if (!saved.AllowInsert && !saved.AllowUpdate)
-                throw new InvalidOperationException("写入目标必须至少允许 INSERT 或 UPDATE。");
-            if (saved.AllowUpdate && saved.KeyColumns.Count == 0)
-                throw new InvalidOperationException("允许 UPDATE 时必须配置更新键。");
-            if (saved.KeyColumns.Any(key => !saved.AllowedColumns.Contains(key, StringComparer.OrdinalIgnoreCase)))
-                throw new InvalidOperationException("更新键必须同时存在于允许字段白名单中。");
-            saved.MaxAffectedRows = Math.Clamp(saved.MaxAffectedRows, 1, 1000);
             saved.UpdatedUtc = DateTimeOffset.UtcNow;
             EnsureUniqueName(document.Targets.Where(item => !SameId(item.Id, saved.Id)).Select(item => item.Name), saved.Name, "写入目标名称");
             ReplaceById(document.Targets, saved, item => item.Id);
@@ -148,19 +150,53 @@ public sealed partial class GatewayScriptManager
     }
 
     /// <summary>
+    /// 校验并返回规范化后的写入目标草稿。
+    /// </summary>
+    public static ScriptDatabaseWriteTarget NormalizeWriteTarget(ScriptDatabaseWriteTarget input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ScriptDatabaseWriteTarget target = input.Clone();
+        target.Name = RequireText(target.Name, "写入目标名称");
+        target.ConnectionId = RequireText(target.ConnectionId, "数据库连接");
+        target.Table = ValidateIdentifier(target.Table, "数据表");
+        target.Schema = string.IsNullOrWhiteSpace(target.Schema) ? string.Empty : ValidateIdentifier(target.Schema, "架构");
+        target.AllowedColumns = NormalizeIdentifiers(target.AllowedColumns, "允许字段");
+        target.KeyColumns = NormalizeIdentifiers(target.KeyColumns, "更新键");
+        if (target.AllowedColumns.Count == 0)
+            throw new InvalidOperationException("至少配置一个允许写入字段。");
+        if (!target.AllowInsert && !target.AllowUpdate)
+            throw new InvalidOperationException("写入目标必须至少允许 INSERT 或 UPDATE。");
+        if (target.AllowUpdate && target.KeyColumns.Count == 0)
+            throw new InvalidOperationException("允许 UPDATE 时必须配置更新键。");
+        if (target.KeyColumns.Any(key => !target.AllowedColumns.Contains(key, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("更新键必须同时存在于允许字段白名单中。");
+        target.MaxAffectedRows = Math.Clamp(target.MaxAffectedRows, 1, 1000);
+        return target;
+    }
+
+    /// <summary>
     /// 删除指定数据库写入目标。
     /// </summary>
-    public async Task DeleteTargetAsync(string id, CancellationToken cancellationToken = default)
+    public async Task DeleteTargetAsync(string id, CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null)
     {
-        await MutateDeleteAsync(id, "数据库写入目标", document => document.Targets, cancellationToken).ConfigureAwait(false);
+        await MutateDeleteAsync(id, "数据库写入目标", document => document.Targets, cancellationToken,
+            item => item.Id, item => item.UpdatedUtc, expectedUpdatedUtc).ConfigureAwait(false);
     }
 
     /// <summary>
     /// 新增或更新脚本，并在保存前完成安全与编译校验。
     /// </summary>
-    public async Task<GatewayScriptDefinition> SaveScriptAsync(
+    public Task<GatewayScriptDefinition> SaveScriptAsync(
         GatewayScriptDefinition input,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null) =>
+        SaveScriptAsync(input, cancellationToken, expectedUpdatedUtc, []);
+
+    /// <summary>
+    /// 确认草稿中的命名写入目标仍与预览一致，再保存脚本。
+    /// </summary>
+    public async Task<GatewayScriptDefinition> SaveScriptAsync(
+        GatewayScriptDefinition input, CancellationToken cancellationToken, DateTimeOffset? expectedUpdatedUtc,
+        IReadOnlyList<ScriptDatabaseWriteTarget> expectedWriteTargets)
     {
         ArgumentNullException.ThrowIfNull(input);
         ScriptValidationResult validation = await _runtime.ValidateAsync(input.SourceCode, input.ScriptType, cancellationToken).ConfigureAwait(false);
@@ -172,6 +208,13 @@ public sealed partial class GatewayScriptManager
         {
             ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
             GatewayScriptDefinition? existing = document.Scripts.FirstOrDefault(item => SameId(item.Id, input.Id));
+            foreach (var expected in expectedWriteTargets)
+            {
+                var target = ScriptDatabaseWriteTarget.FindUniqueReference(document.Targets, expected.Name);
+                EnsureRevision(expected.UpdatedUtc, target != null && SameId(target.Id, expected.Id) &&
+                    string.Equals(target.Name, expected.Name, StringComparison.OrdinalIgnoreCase) ? target.UpdatedUtc : null);
+            }
+            EnsureRevision(expectedUpdatedUtc, existing?.UpdatedUtc);
             GatewayScriptDefinition saved = input.Clone();
             saved.Id = NormalizeOrCreateId(saved.Id);
             saved.Name = RequireText(saved.Name, "脚本名称");
@@ -232,9 +275,10 @@ public sealed partial class GatewayScriptManager
     /// <summary>
     /// 删除指定脚本定义。
     /// </summary>
-    public async Task DeleteScriptAsync(string id, CancellationToken cancellationToken = default)
+    public async Task DeleteScriptAsync(string id, CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null)
     {
-        await MutateDeleteAsync(id, "脚本", document => document.Scripts, cancellationToken).ConfigureAwait(false);
+        await MutateDeleteAsync(id, "脚本", document => document.Scripts, cancellationToken,
+            item => item.Id, item => item.UpdatedUtc, expectedUpdatedUtc).ConfigureAwait(false);
         await _runtime.ReloadAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -243,14 +287,15 @@ public sealed partial class GatewayScriptManager
     /// </summary>
     public async Task<GatewayScriptDefinition> PublishValueScriptAsync(
         string id,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, DateTimeOffset? expectedUpdatedUtc = null)
     {
         await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
-            GatewayScriptDefinition script = document.Scripts.FirstOrDefault(item => SameId(item.Id, id)) ??
-                                             throw new KeyNotFoundException("未找到指定脚本。");
+            GatewayScriptDefinition? script = document.Scripts.FirstOrDefault(item => SameId(item.Id, id));
+            EnsureRevision(expectedUpdatedUtc, script?.UpdatedUtc);
+            if (script == null) throw new KeyNotFoundException("未找到指定脚本。");
             if (script.ScriptType != GatewayScriptType.ValueTransform)
                 throw new InvalidOperationException("只有值处理脚本支持发布版本。");
 
@@ -305,24 +350,31 @@ public sealed partial class GatewayScriptManager
         string id,
         string displayName,
         Func<ScriptConfigurationDocument, List<T>> selector,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<T, string> idSelector, Func<T, DateTimeOffset> updatedAt,
+        DateTimeOffset? expectedUpdatedUtc) where T : class
     {
         await _mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ScriptConfigurationDocument document = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
-            RemoveRequired(selector(document), id, item => item switch
+            var items = selector(document);
+            if (expectedUpdatedUtc != null)
             {
-                ScriptDatabaseWriteTarget target => target.Id,
-                GatewayScriptDefinition script => script.Id,
-                _ => string.Empty
-            }, displayName);
+                var existing = items.FirstOrDefault(item => SameId(idSelector(item), id));
+                EnsureRevision(expectedUpdatedUtc, existing == null ? null : updatedAt(existing));
+            }
+            RemoveRequired(items, id, idSelector, displayName);
             await _store.SaveAsync(document, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _mutationGate.Release();
         }
+    }
+
+    private static void EnsureRevision(DateTimeOffset? expected, DateTimeOffset? current)
+    {
+        if (expected != null && expected != current) throw new ScriptConfigurationChangedException();
     }
 
     /// <summary>
@@ -380,7 +432,7 @@ public sealed partial class GatewayScriptManager
     /// <summary>
     /// 校验值处理脚本声明的输入和输出数据类型。
     /// </summary>
-    private static string ValidateValueDataType(string? value, string displayName)
+    public static string ValidateValueDataType(string? value, string displayName)
     {
         string normalized = RequireText(value, displayName);
         string[] supported =
@@ -440,3 +492,5 @@ public sealed partial class GatewayScriptManager
     [GeneratedRegex(@"^[\p{L}_][\p{L}\p{Nd}_$]*$", RegexOptions.CultureInvariant)]
     private static partial Regex SafeIdentifierRegex();
 }
+
+public sealed class ScriptConfigurationChangedException() : InvalidOperationException("脚本配置已变化，请重新预览操作。");

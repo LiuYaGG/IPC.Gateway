@@ -45,6 +45,7 @@ import {
   ShareAltOutlined as Share,
   AuditOutlined as Tickets,
   UserOutlined as User,
+  RobotOutlined,
   TeamOutlined as UserFilled
 } from '@ant-design/icons-vue'
 
@@ -58,7 +59,8 @@ const groups = [
     items: [
       { key: 'bigScreen', label: '大屏总览', icon: Monitor },
       { key: 'topology', label: '设备拓扑', icon: Connection },
-      { key: 'dashboard', label: '运行总览', icon: DataLine }
+      { key: 'dashboard', label: '运行总览', icon: DataLine },
+      { key: 'aiAssistant', label: '智能助手', icon: RobotOutlined }
     ]
   },
   {
@@ -88,6 +90,7 @@ const groups = [
     label: '系统',
     icon: Box,
     items: [
+      { key: 'aiConfig', label: '大模型配置', icon: Cpu },
       { key: 'audit', label: '审计日志', icon: Tickets },
       { key: 'security', label: '工业安全', icon: Lock },
       { key: 'highAvailability', label: '高可用', icon: ClusterOutlined },

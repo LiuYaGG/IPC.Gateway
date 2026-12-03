@@ -6,6 +6,7 @@ namespace IPC.EdgeGateway;
 
 public sealed record GatewayAlarmQuery
 {
+    public string? EventId { get; init; }
     public DateTimeOffset? From { get; init; }
     public DateTimeOffset? To { get; init; }
     public string? ChannelId { get; init; }
@@ -13,9 +14,12 @@ public sealed record GatewayAlarmQuery
     /// <summary>Null means any group; an explicit empty string means device-direct tags.</summary>
     public string? GroupId { get; init; }
     public string? TagId { get; init; }
+    public AlarmPointNames? PointNames { get; init; }
     public long? Snapshot { get; init; }
     public string? ProcessingStatus { get; init; }
 }
+
+public sealed record AlarmPointNames(string Channel, string Device, string? Group, string Tag);
 
 public sealed partial class GatewayAlarmJournal
 {
@@ -28,13 +32,16 @@ public sealed partial class GatewayAlarmJournal
         ReadResult(query ?? new(), allowedDeviceIds, Math.Clamp(pageSize, 1, 500),
             (long)(Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 500), cancellationToken);
 
+    public IReadOnlyList<GatewayAlarmRecord> ReadRecent(GatewayAlarmQuery query, int limit, CancellationToken cancellationToken) =>
+        ReadResult(query, null, Math.Clamp(limit, 1, 500), 0, cancellationToken, countTotal: false).Items;
+
     private GatewayAlarmPage ReadResult(GatewayAlarmQuery query, IReadOnlyCollection<string>? allowedDeviceIds,
-        int size, long offset, CancellationToken cancellationToken)
+        int size, long offset, CancellationToken cancellationToken, bool countTotal = true)
     {
         ValidateQuery(query);
         cancellationToken.ThrowIfCancellationRequested();
         if (allowedDeviceIds is { Count: 0 }) return new(0, [], query.Snapshot ?? 0);
-        if (Shared is { } shared) return shared.Page(query,allowedDeviceIds,size,offset,cancellationToken);
+        if (Shared is { } shared) return shared.Page(query, allowedDeviceIds, size, offset, cancellationToken, countTotal);
         using var connection = Open();
         using var interrupted = HistoryValueIndex.InterruptOnCancel(connection, cancellationToken);
         using var transaction = connection.BeginTransaction(deferred: true);
@@ -46,8 +53,12 @@ public sealed partial class GatewayAlarmJournal
         long latest = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
         long snapshot = Math.Min(query.Snapshot ?? latest, latest);
         string filter = AddFilters(command, query with { Snapshot = snapshot }, allowedDeviceIds);
-        command.CommandText = "SELECT COUNT(*) FROM alarm_event" + filter;
-        long total = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        long total = -1;
+        if (countTotal)
+        {
+            command.CommandText = "SELECT COUNT(*) FROM alarm_event" + filter;
+            total = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         command.CommandText = """
             SELECT body,delivery,occ.event_id IS NOT NULL,
@@ -113,7 +124,7 @@ public sealed partial class GatewayAlarmJournal
     {
         ArgumentNullException.ThrowIfNull(query);
         if (query.From > query.To || query.Snapshot < 0 || query.ProcessingStatus is not (null or "Pending" or "Acknowledged" or "Handled" or "AutoMonitoring" or "AutoClosed" or "Recorded") ||
-            new[] { query.ChannelId, query.DeviceId, query.GroupId, query.TagId }.Any(id => id?.Length > 256))
+            new[] { query.EventId, query.ChannelId, query.DeviceId, query.GroupId, query.TagId }.Any(id => id?.Length > 256))
             throw new ArgumentException("报警查询参数无效。");
     }
 
@@ -126,10 +137,23 @@ public sealed partial class GatewayAlarmJournal
         if (query.Snapshot.HasValue) Add("seq<=$snapshot", "$snapshot", query.Snapshot.Value);
         if (query.From.HasValue) Add(EventTimestamp + ">=$from", "$from", query.From.Value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture));
         if (query.To.HasValue) Add(EventTimestamp + "<=$to", "$to", query.To.Value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture));
+        if (query.EventId != null) Add("alarm_event.event_id=$eventId", "$eventId", query.EventId);
         if (query.ChannelId != null) Add("COALESCE(json_extract(body,'$.ChannelId'),'')=$channel COLLATE NOCASE", "$channel", query.ChannelId);
         if (query.DeviceId != null) Add("device_id=$device COLLATE NOCASE", "$device", query.DeviceId);
         if (query.GroupId != null) Add("COALESCE(json_extract(body,'$.GroupId'),'')=$group COLLATE NOCASE", "$group", query.GroupId);
         if (query.TagId != null) Add("COALESCE(json_extract(body,'$.TagId'),'')=$tag COLLATE NOCASE", "$tag", query.TagId);
+        if (query.PointNames is { } names)
+        {
+            Add("trim(json_extract(body,'$.ChannelName'))=$channelName", "$channelName", names.Channel);
+            Add("trim(json_extract(body,'$.DeviceName'))=$deviceName", "$deviceName", names.Device);
+            Add("trim(json_extract(body,'$.TagName'))=$tagName", "$tagName", names.Tag);
+            if (names.Group == null) parts.Add("COALESCE(json_extract(body,'$.GroupId'),'')=''");
+            else
+            {
+                parts.Add("COALESCE(json_extract(body,'$.GroupId'),'')<>''");
+                Add("trim(json_extract(body,'$.GroupName'))=$groupName", "$groupName", names.Group);
+            }
+        }
         if (query.ProcessingStatus != null)
         {
             parts.Add("(" + ActiveEventSql + ")");

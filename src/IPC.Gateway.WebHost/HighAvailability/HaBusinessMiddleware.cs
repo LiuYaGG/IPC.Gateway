@@ -67,7 +67,8 @@ internal sealed class HaBusinessMiddleware(RequestDelegate next)
             await next(context); return;
         }
         if (path.Equals("/api/commercial/tags/preflight",StringComparison.OrdinalIgnoreCase) ||
-            path.Equals("/api/diagnostics/rules/replay",StringComparison.OrdinalIgnoreCase))
+            path.Equals("/api/diagnostics/rules/replay",StringComparison.OrdinalIgnoreCase) ||
+            (HttpMethods.IsPost(request.Method) && path.Equals("/api/ai/test", StringComparison.OrdinalIgnoreCase)))
         { await next(context); return; }
 
         if (!client.BusinessReady)

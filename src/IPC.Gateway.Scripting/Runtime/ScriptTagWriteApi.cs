@@ -60,7 +60,7 @@ public sealed class ScriptTagWriteApi
             throw new InvalidOperationException($"当前脚本单次最多允许写入 {_maxWrites} 个点位。");
 
         await _accessor.WriteAsync(canonicalPath, value, _writeContext, _cancellationToken).ConfigureAwait(false);
-        _log.Information($"点位写入成功：{canonicalPath} = {FormatValue(value)}");
+        _log.Information($"点位写入成功：{path} = {FormatValue(value)}");
     }
 
     /// <summary>

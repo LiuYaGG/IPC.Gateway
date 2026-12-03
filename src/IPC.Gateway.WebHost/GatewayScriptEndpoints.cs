@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Security.Claims;
 using IPC.Gateway.Core.Gateway;
 using IPC.Gateway.Scripting.Abstractions;
 using IPC.Gateway.Scripting.Application;
 using IPC.Gateway.Scripting.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 
 namespace IPC.Gateway.WebHost;
 
@@ -12,6 +14,13 @@ namespace IPC.Gateway.WebHost;
 /// </summary>
 public static class GatewayScriptEndpoints
 {
+    internal const string UntrustedSqlServerCertificateMessage =
+        "SQL Server 证书链不受信任。请在网关主机安装受信任的颁发机构证书，或在确认信任该实例时在连接字符串中设置 TrustServerCertificate=True。";
+    internal const string UntrustedSqlServerCertificateMessageEnglish =
+        "The SQL Server certificate chain is not trusted. Install the issuing CA certificate on the gateway host, or set TrustServerCertificate=True in the connection string only if you intend to trust this instance without certificate validation.";
+    private const int UntrustedSecurityRoot = unchecked((int)0x80090325);
+    private const int UntrustedCertificateRoot = unchecked((int)0x800B0109);
+
     /// <summary>
     /// 将脚本中心全部端点映射到 WebHost。
     /// </summary>
@@ -117,12 +126,25 @@ public static class GatewayScriptEndpoints
                 ApiResult.Ok(await runtime.ExecuteManualAsync(id, cancellationToken)));
         });
 
-        group.MapPut("/connections", async (HttpContext context, ClaimsPrincipal user, [FromBody] ScriptDatabaseConnectionDefinition connection, GatewayScriptManager manager, IGatewayAuditLogStore audit, CancellationToken cancellationToken) =>
+        group.MapGet("/connections/{id}", async (HttpContext context, ClaimsPrincipal user, string id, GatewayScriptManager manager, CancellationToken cancellationToken) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (!GatewayAuthEndpoints.CanViewScripts(user) || !GatewayAuthEndpoints.CanManageScriptDatabases(user))
+                return Forbidden("当前用户没有管理脚本数据库的权限。");
+            ScriptDatabaseConnectionDefinition? connection = await manager.GetConnectionForEditAsync(id, cancellationToken);
+            return connection == null
+                ? Results.NotFound(ApiResult.Fail("未找到指定数据库连接。"))
+                : Results.Ok(ApiResult.Ok(connection));
+        });
+
+        group.MapPut("/connections", async (HttpContext context, ClaimsPrincipal user, [FromBody] ScriptDatabaseConnectionDefinition connection,
+            [FromQuery] DateTimeOffset? expectedUpdatedUtc, GatewayScriptManager manager, IGatewayAuditLogStore audit, CancellationToken cancellationToken) =>
         {
             if (!GatewayAuthEndpoints.CanManageScriptDatabases(user))
                 return Forbidden("当前用户没有管理脚本数据库的权限。");
             return await ExecuteAuditedAsync(context, audit, "scripts.database.connection.save", connection.Id, async () =>
-                ApiResult.Ok(await manager.SaveConnectionAsync(connection, cancellationToken)));
+                ApiResult.Ok(await manager.SaveConnectionAsync(connection, cancellationToken, expectedUpdatedUtc)),
+                "数据库连接已被修改，请重新打开编辑窗口。");
         });
 
         group.MapDelete("/connections/{id}", async (HttpContext context, ClaimsPrincipal user, string id, GatewayScriptManager manager, IGatewayAuditLogStore audit, CancellationToken cancellationToken) =>
@@ -144,6 +166,10 @@ public static class GatewayScriptEndpoints
             {
                 await manager.TestConnectionAsync(id, cancellationToken);
                 return Results.Ok(ApiResult.Ok(new { message = "数据库连接成功。" }));
+            }
+            catch (Exception ex) when (IsUntrustedSqlServerCertificate(ex))
+            {
+                return Results.BadRequest(ApiResult.Fail(UntrustedSqlServerCertificateMessage));
             }
             catch (Exception ex)
             {
@@ -173,10 +199,35 @@ public static class GatewayScriptEndpoints
         return app;
     }
 
+    internal static bool IsUntrustedSqlServerCertificate(Exception error)
+    {
+        bool sqlServerError = false;
+        for (Exception? current = error; current != null; current = current.InnerException)
+        {
+            if (current is SqlException sqlError)
+            {
+                sqlServerError = true;
+                if (sqlError.Number is UntrustedSecurityRoot or UntrustedCertificateRoot)
+                    return true;
+            }
+            if (!sqlServerError) continue;
+            if (current.HResult is UntrustedSecurityRoot or UntrustedCertificateRoot ||
+                current is Win32Exception { NativeErrorCode: UntrustedSecurityRoot or UntrustedCertificateRoot })
+                return true;
+            if (current.Message.Contains("certificate chain was issued by an authority that is not trusted", StringComparison.OrdinalIgnoreCase) ||
+                current.Message.Contains("证书链是由不受信任的颁发机构颁发的", StringComparison.Ordinal) ||
+                current.Message.Contains("unable to get local issuer certificate", StringComparison.OrdinalIgnoreCase) ||
+                current.Message.Contains("self-signed certificate in certificate chain", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// 阻止删除仍被规则节点或标签清洗配置引用的值处理脚本。
     /// </summary>
-    private static void EnsureValueScriptNotReferenced(IPC.Runtime.Configuration.ProjectConfig project, string scriptId)
+    internal static void EnsureValueScriptNotReferenced(IPC.Runtime.Configuration.ProjectConfig project, string scriptId)
     {
         foreach (IPC.Runtime.Configuration.DeviceConfig device in project.Devices ?? [])
         {
@@ -213,7 +264,8 @@ public static class GatewayScriptEndpoints
         IGatewayAuditLogStore audit,
         string action,
         string target,
-        Func<Task<ApiResult>> operation)
+        Func<Task<ApiResult>> operation,
+        string? configurationConflictMessage = null)
     {
         try
         {
@@ -223,9 +275,10 @@ public static class GatewayScriptEndpoints
         }
         catch (Exception ex)
         {
-            string message = ex.GetBaseException().Message;
+            bool staleConfiguration = configurationConflictMessage != null && ex is ScriptConfigurationChangedException;
+            string message = staleConfiguration ? configurationConflictMessage! : ex.GetBaseException().Message;
             await GatewayAuthEndpoints.WriteSecurityAuditAsync(context, audit, action, "failed", target, string.Empty, string.Empty, message);
-            return Results.BadRequest(ApiResult.Fail(message));
+            return staleConfiguration ? Results.Conflict(ApiResult.Fail(message)) : Results.BadRequest(ApiResult.Fail(message));
         }
     }
 

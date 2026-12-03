@@ -325,11 +325,13 @@ import { PERMISSIONS, usePermissions } from '../utils/permissions'
 const props = defineProps<{
   project: ProjectConfig | null
   status: RuleEngineRuntimeStatus | null | undefined
+  assistantDraft?: FlowRuleDefinition
 }>()
 
 const emit = defineEmits<{
   changed: []
   'editing-state': [value: boolean]
+  'assistant-draft-opened': []
 }>()
 
 const { hasPermission } = usePermissions()
@@ -447,6 +449,16 @@ watch([pageActive, drawerVisible, saving, replaySelection], ([active, open, busy
   window.addEventListener('keydown', handleEditorShortcut)
   onCleanup(() => window.removeEventListener('keydown', handleEditorShortcut))
 }, { immediate: true })
+watch([() => props.assistantDraft, pageActive, drawerVisible, saving, replaySelection, canCreateFlowRule],
+  ([draft, active, open, busy, replay, canCreate], previous) => {
+    if (!draft || !active || !canCreate) return
+    if (open || busy || replay) {
+      if (previous?.[0] !== draft || !previous?.[1]) notify.info('关闭当前编辑器后，助手草稿将自动打开。')
+      return
+    }
+    emit('assistant-draft-opened')
+    openEditor({ ...cloneFlowRule(draft), id: '', enabled: false })
+  }, { immediate: true })
 
 onMounted(async () => {
   try {
@@ -482,11 +494,7 @@ function openCreate() {
     notify.warning('当前用户没有新增规则引擎权限')
     return
   }
-  form.value = createFlowRuleTemplate()
-  selectedNodeId.value = form.value.nodes[0]?.id ?? ''
-  selectedEdgeId.value = ''
-  showErrors.value = false
-  drawerVisible.value = true
+  openEditor(createFlowRuleTemplate())
 }
 
 function openEdit(rule: FlowRuleDefinition) {
@@ -494,8 +502,12 @@ function openEdit(rule: FlowRuleDefinition) {
     notify.warning('当前用户没有编辑规则引擎权限')
     return
   }
-  form.value = cloneFlowRule(rule)
-  selectedNodeId.value = form.value.nodes[0]?.id ?? ''
+  openEditor(cloneFlowRule(rule))
+}
+
+function openEditor(draft: FlowRuleDefinition) {
+  form.value = draft
+  selectedNodeId.value = draft.nodes[0]?.id ?? ''
   selectedEdgeId.value = ''
   showErrors.value = false
   drawerVisible.value = true

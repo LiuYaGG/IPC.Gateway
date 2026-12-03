@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 
@@ -13,10 +14,26 @@ public sealed partial class HistoryValueIndex
     public const int MaxTrendPoints = 6;
     private const int TrendBuckets = 280;
     private const int MaxTrendUnits = 8;
-    internal const string NumericTrendTypes = "'Byte','Int8','UInt8','Int16','UInt16','Int32','UInt32','Int64','UInt64','Float','Double'";
+    // Older journals store the driver's wire type, while others use the configured gateway type.
+    // Read both directly so previously indexed measurements remain available after an update.
+    private static readonly FrozenSet<string> LegacyElementTypes = new[]
+    {
+        "SINT", "USINT", "INT", "UINT", "DINT", "UDINT", "LINT", "ULINT", "REAL", "LREAL", "WORD", "DWORD", "LWORD",
+        "INTEGER8", "UNSIGNED8", "INTEGER16", "UNSIGNED16", "INTEGER32", "UNSIGNED32",
+        "INTEGER64", "UNSIGNED64", "REAL32", "REAL64"
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string> NumericTrendTypes = LegacyElementTypes.Concat(new[]
+    {
+        "Byte", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double", "Decimal",
+        "SByte", "Single", "Float32", "Float64"
+    }).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly string NumericTrendTypesSql = string.Join(",", NumericTrendTypes.Select(type => $"'{type}'"));
 
     public Task<IReadOnlyList<HistoryTrendSeries>> QueryTrendAsync(IReadOnlyList<HistoryTrendPoint> points,
-        DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => QueryTrendAsync(points, from, to, ct, null);
+
+    public Task<IReadOnlyList<HistoryTrendSeries>> QueryTrendAsync(IReadOnlyList<HistoryTrendPoint> points,
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct, HistoryValueTypeHints? typeHints)
     {
         if (points.Count is < 1 or > MaxTrendPoints || to <= from) throw new ArgumentException("Invalid trend query.");
         return Task.Run<IReadOnlyList<HistoryTrendSeries>>(() =>
@@ -53,7 +70,7 @@ public sealed partial class HistoryValueIndex
                     group.Value = point.GroupId;
                     tag.Value = point.TagId;
                     using var reader = query.ExecuteReader();
-                    results.Add(new(point, DownsampleTrend(reader, from.UtcTicks, to.UtcTicks, ct)));
+                    results.Add(new(point, DownsampleTrend(reader, from.UtcTicks, to.UtcTicks, ct, point, typeHints)));
                 }
             }
             catch (SqliteException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
@@ -62,7 +79,7 @@ public sealed partial class HistoryValueIndex
     }
 
     private static IReadOnlyList<HistoryTrendSample> DownsampleTrend(SqliteDataReader reader, long from, long to,
-        CancellationToken ct)
+        CancellationToken ct, HistoryTrendPoint point, HistoryValueTypeHints? typeHints)
     {
         long width = (to - from + TrendBuckets - 1) / TrendBuckets;
         var units = new Dictionary<string, TrendBucket[]>(StringComparer.Ordinal);
@@ -76,9 +93,13 @@ public sealed partial class HistoryValueIndex
             string? valueText = GetString(reader, 1);
             string quality = reader.GetString(2);
             string? processing = GetString(reader, 6);
+            string path = reader.GetString(5);
+            string? type = GetString(reader, 3);
+            if (typeHints != null)
+                type = typeHints.Resolve(type, path, point.ChannelId, point.DeviceId, point.GroupId, point.TagId);
             if ((!quality.Equals("Good", StringComparison.OrdinalIgnoreCase) &&
                     !quality.Equals("Filtered", StringComparison.OrdinalIgnoreCase)) ||
-                !IsNumericTrendType(GetString(reader, 3)) || processing?.Equals("fill", StringComparison.OrdinalIgnoreCase) == true ||
+                !IsNumericTrendType(type) || processing?.Equals("fill", StringComparison.OrdinalIgnoreCase) == true ||
                 !double.TryParse(valueText, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) || !double.IsFinite(value))
             {
                 lastUnit = null;
@@ -98,7 +119,7 @@ public sealed partial class HistoryValueIndex
             // Allocate a sample only when it is kept by a time bucket. Compare the
             // original numeric text where possible so large integers do not tie as doubles.
             decimal? exact = decimal.TryParse(valueText, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal number) ? number : null;
-            var entry = new TrendReading(rowIndex, ticks, value, exact, valueText!, quality, unit, segment, reader.GetString(5), processing);
+            var entry = new TrendReading(rowIndex, ticks, value, exact, valueText!, quality, unit, segment, path, processing);
             bucket.Include(entry);
         }
 
@@ -110,15 +131,20 @@ public sealed partial class HistoryValueIndex
 
     private static string? GetString(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
 
-    public static bool IsNumericTrendType(string? type) => type is
-        "Byte" or "Int8" or "UInt8" or "Int16" or "UInt16" or "Int32" or "UInt32" or "Int64" or "UInt64" or "Float" or "Double";
+    public static bool IsNumericTrendType(string? type) => type != null && NumericTrendTypes.Contains(type);
+    // BYTE is the spelling used for Siemens/CIP wire elements; Byte is a gateway scalar type.
+    internal static bool IsLegacyNumericWireType(string? type) => type == "BYTE" || type != null && LegacyElementTypes.Contains(type);
 
     private readonly record struct TrendReading(long Index, long Ticks, double Value, decimal? ExactValue, string ValueText,
         string Quality, string Unit, int Segment, string Path, string? Processing)
     {
-        public int CompareValue(in TrendReading other) => ExactValue is decimal a && other.ExactValue is decimal b
-            ? a.CompareTo(b)
-            : Value.CompareTo(other.Value);
+        public int CompareValue(in TrendReading other)
+        {
+            if (ExactValue is decimal a && other.ExactValue is decimal b && a != b)
+                return a.CompareTo(b);
+            // Distinct floating-point samples can round to the same decimal, including zero.
+            return Value.CompareTo(other.Value);
+        }
     }
 
     private struct TrendBucket

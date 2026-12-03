@@ -30,7 +30,7 @@ public sealed class GatewaySharedArtifactRepository
 
     private static void ValidateKind(string kind)
     {
-        if (kind is not ("scripts" or "models")) throw new ArgumentException("Unknown shared artifact kind.", nameof(kind));
+        if (kind is not ("scripts" or "models" or "ai")) throw new ArgumentException("Unknown shared artifact kind.", nameof(kind));
     }
 
     public SharedArtifactSnapshot? Read(string kind)

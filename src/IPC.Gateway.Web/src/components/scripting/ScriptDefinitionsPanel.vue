@@ -149,6 +149,7 @@
               <a-form-item :label="tx('变化条件')">
                 <gateway-select v-model="form.tagChangeMode" style="width: 100%">
                   <a-select-option :label="tx('任意变化')" value="Any">{{ tx('任意变化') }}</a-select-option>
+                  <a-select-option :label="tx('仅值变化')" value="ValueChanged">{{ tx('仅值变化') }}</a-select-option>
                   <a-select-option :label="tx('上升沿')" value="RisingEdge">{{ tx('上升沿') }}</a-select-option>
                   <a-select-option :label="tx('下降沿')" value="FallingEdge">{{ tx('下降沿') }}</a-select-option>
                 </gateway-select>
@@ -322,7 +323,7 @@ import { notify } from '../../utils/ui'
 import { tx, localizeColumns } from '../../i18n'
 import { tagColor, confirmAction } from '../../utils/ui'
 import { statusText } from '../../utils/display'
-import { computed, reactive, ref } from 'vue'
+import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
 
 import {
   deleteGatewayScript,
@@ -352,8 +353,9 @@ const props = defineProps<{
   tagOptions: ScriptTagOption[]
   canEdit: boolean
   canExecute: boolean
+  assistantDraft?: GatewayScriptDefinition
 }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; 'assistant-draft-opened': [] }>()
 const keyword = ref('')
 const dialogVisible = ref(false)
 const saving = ref(false)
@@ -367,6 +369,21 @@ const testOk = ref(false)
 const tagFilter = ref('')
 const writeTagFilter = ref('')
 const form = reactive<GatewayScriptDefinition>(createScript())
+const pageActive = ref(true)
+onActivated(() => { pageActive.value = true })
+onDeactivated(() => { pageActive.value = false })
+watch([() => props.assistantDraft, pageActive, dialogVisible, saving, () => props.canEdit], ([draft, active, open, busy, canEdit], previous) => {
+  if (!draft || !active || !canEdit) return
+  if (open || busy) {
+    if (previous?.[0] !== draft || !previous?.[1]) notify.info('关闭当前编辑器后，助手草稿将自动打开。')
+    return
+  }
+  emit('assistant-draft-opened')
+  openEdit({
+    ...draft, id: createScript(draft.scriptType).id, enabled: false,
+    version: undefined, publishedVersion: undefined, publishedUtc: undefined, createdUtc: undefined, updatedUtc: undefined
+  })
+}, { immediate: true })
 const valueDataTypes = [
   'Bool',
   'Byte',

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using IPC.Gateway.Scripting.Abstractions;
+using IPC.Gateway.Scripting.Application;
 using IPC.Gateway.Scripting.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -76,7 +77,7 @@ public sealed class ScriptDatabaseWriteDispatcher : BackgroundService, IScriptDa
             request.BusinessEpoch = ha.Epoch;
         }
         ScriptConfigurationDocument configuration = await _configurationStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-        (ScriptDatabaseConnectionDefinition connection, ScriptDatabaseWriteTarget target) = ResolveTarget(configuration, request.TargetId);
+        (ScriptDatabaseConnectionDefinition connection, ScriptDatabaseWriteTarget target) = ResolveTarget(configuration, request.TargetId, allowName: true);
         _ = _commandBuilder.Build(connection.Provider, target, request);
         request.TargetId = target.Id;
         await _enqueueGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -134,11 +135,20 @@ public sealed class ScriptDatabaseWriteDispatcher : BackgroundService, IScriptDa
     /// <summary>
     /// 只打开指定数据库连接，不执行查询或写入命令。
     /// </summary>
-    public async Task TestConnectionAsync(string connectionId, CancellationToken cancellationToken = default)
+    public Task TestConnectionAsync(string connectionId, CancellationToken cancellationToken = default) =>
+        TestConnectionAtVersionAsync(connectionId, null, cancellationToken);
+
+    /// <summary>
+    /// 只测试当前版本与操作预览一致的数据库连接。
+    /// </summary>
+    public async Task TestConnectionAtVersionAsync(string connectionId, DateTimeOffset? expectedUpdatedUtc,
+        CancellationToken cancellationToken = default)
     {
         ScriptConfigurationDocument configuration = await _configurationStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-        ScriptDatabaseConnectionDefinition connection = configuration.Connections.FirstOrDefault(item => SameId(item.Id, connectionId))
-            ?? throw new KeyNotFoundException("未找到指定数据库连接。");
+        var connection = configuration.Connections.FirstOrDefault(item => SameId(item.Id, connectionId));
+        if (expectedUpdatedUtc.HasValue && expectedUpdatedUtc != connection?.UpdatedUtc)
+            throw new ScriptConfigurationChangedException();
+        if (connection == null) throw new KeyNotFoundException("未找到指定数据库连接。");
         await _executor.TestConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 
@@ -191,7 +201,7 @@ public sealed class ScriptDatabaseWriteDispatcher : BackgroundService, IScriptDa
         try
         {
             ScriptConfigurationDocument configuration = await _configurationStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-            (ScriptDatabaseConnectionDefinition connection, ScriptDatabaseWriteTarget target) = ResolveTarget(configuration, request.TargetId);
+            (ScriptDatabaseConnectionDefinition connection, ScriptDatabaseWriteTarget target) = ResolveTarget(configuration, request.TargetId, allowName: false);
             if (_authority is { IsCluster: true } ha && (!ha.CanRunBusiness || request.BusinessEpoch != ha.Epoch))
             {
                 request.LastError = "HA_STALE_EPOCH";
@@ -261,15 +271,15 @@ public sealed class ScriptDatabaseWriteDispatcher : BackgroundService, IScriptDa
     }
 
     /// <summary>
-    /// 从配置文档按目标标识或名称解析并验证写入目标和数据库连接。
+    /// 入队时接受目标名称，已持久化的请求始终使用入队时保存的目标标识。
     /// </summary>
     private static (ScriptDatabaseConnectionDefinition Connection, ScriptDatabaseWriteTarget Target) ResolveTarget(
         ScriptConfigurationDocument configuration,
-        string targetId)
+        string targetReference,
+        bool allowName)
     {
-        ScriptDatabaseWriteTarget target = configuration.Targets.FirstOrDefault(item =>
-                SameId(item.Id, targetId) || SameId(item.Name, targetId))
-            ?? throw new KeyNotFoundException("未找到指定数据库写入目标。");
+        ScriptDatabaseWriteTarget target = ScriptDatabaseWriteTarget.FindUniqueReference(configuration.Targets, targetReference, allowName)
+            ?? throw new KeyNotFoundException("未找到唯一匹配的数据库写入目标，请检查目标是否存在或名称是否冲突。");
         ScriptDatabaseConnectionDefinition connection = configuration.Connections.FirstOrDefault(item => SameId(item.Id, target.ConnectionId))
             ?? throw new KeyNotFoundException("数据库写入目标引用的连接不存在。");
         return (connection, target);

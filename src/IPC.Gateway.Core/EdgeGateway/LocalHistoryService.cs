@@ -350,7 +350,7 @@ namespace IPC.EdgeGateway
                 tagId = snapshot.TagId,
                 tag = snapshot.TagName,
                 pointCode = GetPointCode(snapshot),
-                dataType = snapshot.DataType,
+                dataType = processed?.Point.DataType ?? snapshot.HistoryDataType,
                 unit = EmptyToNull(unit),
                 assetPath = EmptyToNull(snapshot.AssetPath),
                 businessType = EmptyToNull(snapshot.BusinessType),
@@ -380,12 +380,14 @@ namespace IPC.EdgeGateway
                 Timestamp = snapshot.Timestamp,
                 ValueText = snapshot.ValueText ?? string.Empty,
                 RawValueText = snapshot.RawValueText ?? string.Empty,
+                DataType = snapshot.HistoryDataType,
                 Quality = snapshot.Quality.ToString(),
                 Unit = snapshot.Unit ?? string.Empty
             };
 
             double value;
-            if (TryToDouble(snapshot.Value, out value) || TryToDouble(snapshot.ValueText, out value))
+            if (HistoryValueIndex.IsNumericTrendType(point.DataType) && snapshot.Value is not (null or bool or string or Array) &&
+                TryToDouble(snapshot.Value, out value) && double.IsFinite(value))
             {
                 point.HasNumericValue = true;
                 point.NumericValue = value;
@@ -1192,7 +1194,7 @@ namespace IPC.EdgeGateway
                    "\"businessType\":\"" + JsonEscape(snapshot.BusinessType) + "\"," +
                    "\"source\":\"" + JsonEscape(snapshot.Source) + "\"," +
                    "\"unit\":\"" + JsonEscape(unit) + "\"," +
-                   "\"dataType\":\"" + JsonEscape(snapshot.DataType) + "\"";
+                   "\"dataType\":\"" + JsonEscape(snapshot.HistoryDataType) + "\"";
         }
 
         private static string GetPointCode(TagValueSnapshot snapshot)

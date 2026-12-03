@@ -166,6 +166,10 @@ public sealed partial class HistoryValueIndex : IDisposable
 
     public Task<IReadOnlyList<HistoryPointOption>> OptionsAsync(string level, string? channelId, string? deviceId,
         string? groupId, string? search, int limit, CancellationToken ct, bool numericOnly = false) =>
+        OptionsAsync(level, channelId, deviceId, groupId, search, limit, ct, numericOnly, null);
+
+    public Task<IReadOnlyList<HistoryPointOption>> OptionsAsync(string level, string? channelId, string? deviceId,
+        string? groupId, string? search, int limit, CancellationToken ct, bool numericOnly, HistoryValueTypeHints? typeHints) =>
         Task.Run<IReadOnlyList<HistoryPointOption>>(() =>
         {
             RequireReady();
@@ -195,7 +199,20 @@ public sealed partial class HistoryValueIndex : IDisposable
                 cmd.Parameters.AddWithValue("$search", search.Trim());
             }
             if (numericOnly)
-                conditions.Add("EXISTS (SELECT 1 FROM history_value v WHERE v.point_id=history_point.id AND v.dtype IN (" + NumericTrendTypes + "))");
+            {
+                string legacyTypeFilter = "";
+                if (typeHints?.HasEntries == true)
+                {
+                    db.CreateFunction("history_numeric_type", (string type, string path, string c, string d, string g, string t) =>
+                        IsNumericTrendType(typeHints.Resolve(type, path, c, d, g, t)), isDeterministic: true);
+                    legacyTypeFilter = " AND history_numeric_type(v.dtype,path,channel_id,device_id,group_id,tag_id)";
+                }
+                // Some drivers report the element type even for arrays. Array values are stored
+                // as formatted lists, never as scalar numeric text.
+                conditions.Add("EXISTS (SELECT 1 FROM history_value v WHERE v.point_id=history_point.id " +
+                    "AND v.dtype COLLATE NOCASE IN (" + NumericTrendTypesSql + ") " +
+                    "AND (v.value IS NULL OR (trim(v.value) <> '' AND trim(v.value) NOT GLOB '*[^0-9eE.+-]*'))" + legacyTypeFilter + ")");
+            }
             cmd.Parameters.AddWithValue("$limit", limit);
             string path = level == "tag" ? "path" : "NULL";
             cmd.CommandText = "SELECT DISTINCT " + id + "," + name + "," + path + " FROM history_point " +

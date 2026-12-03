@@ -33,6 +33,7 @@ public sealed class EdgeDataPoint
     public DateTime Timestamp { get; set; }
     public string ValueText { get; set; }
     public string RawValueText { get; set; }
+    public string DataType { get; set; } = string.Empty;
     public string Quality { get; set; }
     public string Unit { get; set; }
     public bool HasNumericValue { get; set; }

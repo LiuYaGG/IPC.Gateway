@@ -101,21 +101,22 @@ public sealed partial class GatewayAlarmJournal
         tx.Commit();
     }
 
-    private static void TrackOccurrence(SqliteConnection db, SqliteTransaction tx, GatewayAlarmRecord item)
+    private static bool TrackOccurrence(SqliteConnection db, SqliteTransaction tx, GatewayAlarmRecord item)
     {
         using var sql = db.CreateCommand();
         sql.Transaction = tx;
         sql.Parameters.AddWithValue("$id", item.EventId);
-        void Hide()
+        bool Hide()
         {
             sql.CommandText = "UPDATE alarm_event SET history_hidden=1 WHERE event_id=$id";
             sql.ExecuteNonQuery();
+            return false;
         }
-        if (item.DeliveryOnly) { Hide(); return; }
+        if (item.DeliveryOnly) return Hide();
         bool active = GatewayAlarmRecord.IsActiveEvent(item.EventType);
         bool clear = string.Equals(item.EventType, "recovery", StringComparison.OrdinalIgnoreCase);
         bool correlated = !string.IsNullOrEmpty(item.AlarmCorrelationKey);
-        if ((!active && !clear) || (!correlated && !item.IsSingleOccurrence)) return;
+        if ((!active && !clear) || (!correlated && !item.IsSingleOccurrence)) return true;
         sql.Parameters.AddWithValue("$key", item.AlarmCorrelationKey ?? item.EventId);
         if (clear || item.ClosePreviousOccurrence)
         {
@@ -135,8 +136,7 @@ public sealed partial class GatewayAlarmJournal
             {
                 // A recovery with no open occurrence can follow a retry or a period with
                 // history disabled. It remains deliverable without creating an orphan row.
-                Hide();
-                return;
+                return Hide();
             }
         }
         sql.CommandText = """
@@ -146,7 +146,8 @@ public sealed partial class GatewayAlarmJournal
             """;
         sql.Parameters.AddWithValue("$manual", item.RequireManualHandling);
         sql.Parameters.AddWithValue("$single", item.IsSingleOccurrence);
-        if (sql.ExecuteNonQuery() == 0) Hide();
+        if (sql.ExecuteNonQuery() == 0) return Hide();
+        return true;
     }
 
     public IReadOnlyList<GatewayAlarmRecord> ReadOpenRuleAlarms()

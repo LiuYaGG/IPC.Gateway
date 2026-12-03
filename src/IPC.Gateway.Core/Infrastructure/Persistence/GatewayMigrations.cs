@@ -97,8 +97,16 @@ public static class GatewayMigrations
             OwnershipSchema, OwnershipSchema, OwnershipSchema, OwnershipSchema),
         SharedAlarmSchema.Migration,
         SharedArtifactSchema.Migration,
-        GatewaySessionSchema.Migration
+        GatewaySessionSchema.Migration,
+        new DatabaseMigration("202612010001_ai_configuration", "Add shared AI connection and routing configuration.",
+            AiConfigurationSchema, AiConfigurationSchema, AiConfigurationSchema, AiConfigurationSchema),
+        GatewayAiArchive.Migration,
+        GatewayAiArchive.ClarificationMigration
     };
+
+    private const string AiConfigurationSchema =
+        "insert into gateway_shared_artifacts(kind,revision,payload) " +
+        "select 'ai',0,null where not exists(select 1 from gateway_shared_artifacts where kind='ai');";
 
     private const string OwnershipSchema =
         "create table gateway_ha_owner (slot integer not null primary key, cluster_id varchar(128) not null, " +

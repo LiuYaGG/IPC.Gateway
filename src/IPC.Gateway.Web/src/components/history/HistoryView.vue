@@ -20,13 +20,15 @@
         </div>
       </a-tab-pane>
       <a-tab-pane key="records" :tab="tx('点位历史')">
-        <HistoryRecordsView :active="tab === 'records'" :enabled="history?.enabled" />
+        <HistoryRecordsView :active="tab === 'records'" :enabled="history?.enabled" :project="project"
+          :ai-evidence="aiEvidence?.kind === 'history' ? aiEvidence : undefined" />
       </a-tab-pane>
       <a-tab-pane key="trend" :tab="trendText('点位曲线')">
         <HistoryTrendView :active="tab === 'trend'" :enabled="history?.enabled" />
       </a-tab-pane>
       <a-tab-pane key="alarms" :tab="tx('报警记录')">
-        <AlarmHistoryPanel :active="tab === 'alarms'" />
+        <AlarmHistoryPanel :active="tab === 'alarms'" :ai-evidence="aiEvidence?.kind === 'alarm' ? aiEvidence : undefined"
+          @ask-assistant="emit('askAssistant', $event)" />
       </a-tab-pane>
     </a-tabs>
   </section>
@@ -37,7 +39,8 @@ import { notify } from '../../utils/ui'
 import { tx } from '../../i18n'
 import { nextTick, reactive, ref, watch } from 'vue'
 
-import type { HistoryConfig, HistoryRuntimeStatus } from '../../api'
+import type { HistoryConfig, HistoryRuntimeStatus, ProjectConfig } from '../../api'
+import type { AiContext, AiEvidence } from '../../aiApi'
 import HistoryBaseForm from './HistoryBaseForm.vue'
 import AlarmHistoryPanel from './AlarmHistoryPanel.vue'
 import HistoryRecordsView from './HistoryRecordsView.vue'
@@ -59,6 +62,8 @@ const props = withDefaults(
     status?: HistoryRuntimeStatus
     saving?: boolean
     canSave?: boolean
+    project?: ProjectConfig | null
+    aiEvidence?: AiEvidence
   }>(),
   {
     saving: false,
@@ -68,11 +73,15 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'persist-history': [config: HistoryConfig]
+  askAssistant: [context: AiContext]
 }>()
 
 const draft = reactive(createDefaultHistoryConfig())
 const dirty = ref(false)
 const tab = ref('settings')
+watch(() => props.aiEvidence, item => {
+  if (item) tab.value = item.kind === 'alarm' ? 'alarms' : 'records'
+}, { immediate: true })
 let syncing = false
 
 watch(

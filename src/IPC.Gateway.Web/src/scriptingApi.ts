@@ -1,7 +1,7 @@
 import { request, type ApiResult } from './api'
 
 export type ScriptTriggerType = 'Manual' | 'Interval' | 'TagChanged'
-export type ScriptTagChangeMode = 'Any' | 'RisingEdge' | 'FallingEdge'
+export type ScriptTagChangeMode = 'Any' | 'ValueChanged' | 'RisingEdge' | 'FallingEdge'
 export type GatewayScriptType = 'DatabaseWrite' | 'TagLinkage' | 'ValueTransform'
 export type ValueTransformScriptScope = 'RuleEngine' | 'TagCleaning' | 'Both'
 export type ScriptDatabaseProvider =
@@ -192,9 +192,17 @@ export async function testValueTransformScript(payload: {
 }
 
 export async function saveScriptConnection(connection: ScriptDatabaseConnection) {
-  return request<ApiResult<ScriptDatabaseConnection>>('/api/scripts/connections', {
+  const version = connection.updatedUtc ? `?expectedUpdatedUtc=${encodeURIComponent(connection.updatedUtc)}` : ''
+  return request<ApiResult<ScriptDatabaseConnection>>(`/api/scripts/connections${version}`, {
     method: 'PUT',
     body: JSON.stringify(connection)
+  })
+}
+
+export async function loadScriptConnection(id: string, signal?: AbortSignal) {
+  return request<ApiResult<ScriptDatabaseConnection>>(`/api/scripts/connections/${encodeURIComponent(id)}`, {
+    cache: 'no-store',
+    signal
   })
 }
 

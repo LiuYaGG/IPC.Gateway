@@ -17,6 +17,22 @@
           "System.ServiceProcess.ServiceController": "10.0.9"
         }
       },
+      "SkiaSharp": {
+        "type": "Direct",
+        "requested": "[3.119.4, )",
+        "resolved": "3.119.4",
+        "contentHash": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
+        "dependencies": {
+          "SkiaSharp.NativeAssets.Win32": "3.119.4",
+          "SkiaSharp.NativeAssets.macOS": "3.119.4"
+        }
+      },
+      "SkiaSharp.NativeAssets.Linux": {
+        "type": "Direct",
+        "requested": "[3.119.4, )",
+        "resolved": "3.119.4",
+        "contentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw=="
+      },
       "System.Security.Cryptography.Pkcs": {
         "type": "Direct",
         "requested": "[9.0.21, )",
@@ -396,6 +412,16 @@
         "resolved": "3.4.40",
         "contentHash": "UDQ8fbEKqpQktJfFyqkZ22S7P01sJWNmqkYjzbwZdZUHFwHIDigmWIzxmExF7NjbNoTqmv2Dfsu3rOpRHXK5EA=="
       },
+      "SkiaSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "fgBOWEqbY012x7gMfJU4ezgz6dfhJb30Z6YdW35h85Zoe39+a8YNbAAwL29ihPfWoppg5AjvyKNzD1oCvlqWwA=="
+      },
+      "SkiaSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg=="
+      },
       "SourceGear.sqlite3": {
         "type": "Transitive",
         "resolved": "3.53.3",
@@ -523,6 +549,9 @@
         "resolved": "10.0.9",
         "contentHash": "VaYklIT689DthcRzbqt3S8z3GkymiD+US+RLzMFfoPxNIyUxMpXT116cO6rVrKHSuwgdvb35HRKN/PmDmbL+3g=="
       },
+      "ipc.gateway.ai": {
+        "type": "Project"
+      },
       "ipc.gateway.arbiter": {
         "type": "Project",
         "dependencies": {
@@ -534,8 +563,8 @@
       "ipc.gateway.core": {
         "type": "Project",
         "dependencies": {
-          "IPC.Gateway.DataProcessing": "[2026.11.25.1651, )",
-          "IPC.Gateway.Mqtt": "[2026.11.25.1651, )",
+          "IPC.Gateway.DataProcessing": "[2026.12.3.936, )",
+          "IPC.Gateway.Mqtt": "[2026.12.3.936, )",
           "Microsoft.Data.SqlClient": "[7.0.1, )",
           "MySqlConnector": "[2.6.1, )",
           "NModbus": "[3.0.83, )",
@@ -553,7 +582,7 @@
       "ipc.gateway.flowrules": {
         "type": "Project",
         "dependencies": {
-          "IPC.Gateway.Core": "[2026.11.25.1651, )",
+          "IPC.Gateway.Core": "[2026.12.3.936, )",
           "System.Security.Cryptography.Pkcs": "[9.0.21, )"
         }
       },
@@ -563,14 +592,14 @@
       "ipc.gateway.highavailability": {
         "type": "Project",
         "dependencies": {
-          "IPC.Gateway.Core": "[2026.11.25.1651, )",
+          "IPC.Gateway.Core": "[2026.12.3.936, )",
           "Microsoft.Data.Sqlite": "[10.0.10, )"
         }
       },
       "ipc.gateway.inference": {
         "type": "Project",
         "dependencies": {
-          "IPC.Gateway.Core": "[2026.11.25.1651, )",
+          "IPC.Gateway.Core": "[2026.12.3.936, )",
           "Microsoft.ML.OnnxRuntime": "[1.22.1, )",
           "System.Security.Cryptography.Pkcs": "[9.0.21, )"
         }
@@ -582,7 +611,7 @@
         "type": "Project",
         "dependencies": {
           "ClickHouse.Driver": "[1.2.0, )",
-          "IPC.Gateway.Core": "[2026.11.25.1651, )",
+          "IPC.Gateway.Core": "[2026.12.3.936, )",
           "Microsoft.CodeAnalysis.CSharp.Scripting": "[5.6.0, )",
           "Microsoft.Data.SqlClient": "[7.0.1, )",
           "Microsoft.Data.Sqlite": "[10.0.10, )",
@@ -598,12 +627,18 @@
       "ipc.gateway.watchdog": {
         "type": "Project",
         "dependencies": {
-          "IPC.Gateway.Core": "[2026.11.25.1651, )",
+          "IPC.Gateway.Core": "[2026.12.3.936, )",
           "System.Security.Cryptography.Pkcs": "[9.0.21, )"
         }
       }
     },
     "net10.0/linux-x64": {
+      "SkiaSharp.NativeAssets.Linux": {
+        "type": "Direct",
+        "requested": "[3.119.4, )",
+        "resolved": "3.119.4",
+        "contentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw=="
+      },
       "System.Security.Cryptography.Pkcs": {
         "type": "Direct",
         "requested": "[9.0.21, )",
@@ -638,6 +673,16 @@
         "dependencies": {
           "Microsoft.ML.OnnxRuntime.Managed": "1.22.1"
         }
+      },
+      "SkiaSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "fgBOWEqbY012x7gMfJU4ezgz6dfhJb30Z6YdW35h85Zoe39+a8YNbAAwL29ihPfWoppg5AjvyKNzD1oCvlqWwA=="
+      },
+      "SkiaSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg=="
       },
       "SourceGear.sqlite3": {
         "type": "Transitive",

@@ -83,6 +83,14 @@ namespace IPC.Runtime.Values
         public string Source { get; set; }
         public int Precision { get; set; }
         public string DataType { get; set; }
+        // DataType can be a driver-specific register area or wire type. History records
+        // the logical value type at acquisition, including subsequent value conversions.
+        private string? _historyDataType;
+        internal string HistoryDataType
+        {
+            get => _historyDataType ?? DataType;
+            set => _historyDataType = value;
+        }
         public bool MqttPublishEnabled { get; set; }
         public TagAlarmConfig Alarm { get; set; }
         public bool CleaningApplied { get; set; }

@@ -24,6 +24,7 @@ public sealed class EdgeDataProcessor
     private readonly object _syncRoot;
     private readonly Dictionary<string, EdgeTagProcessingState> _states;
     private readonly EdgeDataProcessingOptions _options;
+    private readonly decimal? _decimalTolerance;
     private readonly EdgeDataProcessingStats _stats;
 
     public EdgeDataProcessor(EdgeDataProcessingOptions? options)
@@ -31,6 +32,8 @@ public sealed class EdgeDataProcessor
         _syncRoot = new object();
         _states = new Dictionary<string, EdgeTagProcessingState>(StringComparer.OrdinalIgnoreCase);
         _options = EdgeDataProcessingOptions.Normalize(options);
+        if (decimal.TryParse(_options.CompressionTolerance.ToString("R", CultureInfo.InvariantCulture),
+            NumberStyles.Float, CultureInfo.InvariantCulture, out decimal tolerance)) _decimalTolerance = tolerance;
         _stats = new EdgeDataProcessingStats();
     }
 
@@ -53,6 +56,15 @@ public sealed class EdgeDataProcessor
         {
             _stats.ReceivedValueCount++;
             EdgeTagProcessingState state = GetState(point.TagKey);
+            // A new value type or unit starts a different series, even when the displayed
+            // text is identical. Do not interpolate or average across that boundary.
+            if (state.LastReceived is { } last && (last.DataType != point.DataType || last.Unit != point.Unit))
+            {
+                if (state.Aggregate is { } completed && point.Timestamp >= completed.End)
+                    FlushAggregate(completed, result);
+                state.Aggregate = null;
+                state.LastWritten = null;
+            }
             AddAggregatePoints(state, point, result);
 
             EdgeProcessedDataPoint current = CreateCurrent(point);
@@ -145,10 +157,25 @@ public sealed class EdgeDataProcessor
             return false;
 
         if (previous.HasNumericValue && current.Point.HasNumericValue)
+        {
+            // Large adjacent integers can already compare equal as doubles. Preserve their
+            // original decimal representation when deciding whether to discard a sample.
+            if (previous.DataType is "Int64" or "UInt64" or "Decimal" &&
+                decimal.TryParse(previous.ValueText, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal a) &&
+                decimal.TryParse(current.Point.ValueText, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal b))
+            {
+                if (_options.CompressionTolerance == 0) return a == b;
+                if (_decimalTolerance is { } limit)
+                {
+                    decimal low = Math.Min(a, b);
+                    return low > 0 && limit > decimal.MaxValue - low || Math.Max(a, b) <= low + limit;
+                }
+            }
             return Math.Abs(previous.NumericValue - current.Point.NumericValue) <= _options.CompressionTolerance;
+        }
 
         return _options.CompressDuplicateText &&
-               string.Equals(previous.ValueText, current.Point.ValueText, StringComparison.OrdinalIgnoreCase);
+               string.Equals(previous.ValueText, current.Point.ValueText, StringComparison.Ordinal);
     }
 
     private void AddFillPoints(EdgeTagProcessingState state, EdgeProcessedDataPoint current, EdgeDataProcessingResult result)
@@ -214,6 +241,7 @@ public sealed class EdgeDataProcessor
             filled.NumericValue = value;
             filled.HasNumericValue = true;
             filled.ValueText = value.ToString("R", CultureInfo.InvariantCulture);
+            filled.DataType = "Double";
         }
 
         return filled;
@@ -251,6 +279,7 @@ public sealed class EdgeDataProcessor
             point.HasNumericValue = true;
             point.NumericValue = value;
             point.ValueText = value.ToString("R", CultureInfo.InvariantCulture);
+            point.DataType = "Double";
             result.DerivedPoints.Add(new EdgeProcessedDataPoint
             {
                 Point = point,

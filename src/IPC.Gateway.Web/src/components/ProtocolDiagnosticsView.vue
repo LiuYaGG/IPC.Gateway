@@ -75,7 +75,15 @@
     </section>
     <div class="bench-results" aria-live="polite">
       <section class="bench-panel">
-        <div class="bench-heading"><h3 id="protocol-result-title">{{ t('本次结果') }}</h3><a-tag v-if="result" :color="outcomeColor(result.outcome)">{{ label(result.outcome) }}</a-tag></div>
+        <div class="bench-heading">
+          <h3 id="protocol-result-title">{{ t('本次结果') }}</h3>
+          <a-space wrap>
+            <a-tag v-if="result" :color="outcomeColor(result.outcome)">{{ label(result.outcome) }}</a-tag>
+            <a-button v-if="original && canAsk" size="small" @click="emit('askAssistant', { title: original.name, deviceId: original.id })">
+              <template #icon><RobotOutlined /></template>{{ tx('询问智能助手') }}
+            </a-button>
+          </a-space>
+        </div>
         <div class="bench-result-body" role="region" aria-labelledby="protocol-result-title" :tabindex="result ? 0 : undefined">
           <template v-if="result">
             <div class="bench-meta"><strong>{{ targetSummary }}<template v-if="result.modbusUnitId != null"> · Unit ID {{ result.modbusUnitId }}</template></strong><span>{{ t(operationText[result.operation]) }} · {{ result.elapsedMs }} ms · {{ label(result.mode) }}</span></div>
@@ -140,8 +148,9 @@
 <script setup lang="ts">
 import { haCanDispatch, haIdentity, haWriteHeaders, explainWriteFailure, executionSummary } from '../useHighAvailability'
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
-import { ApiOutlined, DeleteOutlined, EditOutlined, PlayCircleOutlined, PlusOutlined, ReadOutlined, UnorderedListOutlined } from '@ant-design/icons-vue'
+import { ApiOutlined, DeleteOutlined, EditOutlined, PlayCircleOutlined, PlusOutlined, ReadOutlined, RobotOutlined, UnorderedListOutlined } from '@ant-design/icons-vue'
 import type { DeviceConfig, GatewayProtocolCatalogItem, PlcConnection, ProjectConfig, TagConfig } from '../api'
+import type { AiContext } from '../aiApi'
 import { tx } from '../i18n'
 import { diagnosticProtocols, runDiagnostic, type DiagnosticOperation, type DiagnosticPoint, type DiagnosticRequest, type DiagnosticResult } from '../protocolDiagnosticsApi'
 import { createDefaultConnection, createDeviceDraft, protocolLabel } from '../utils/deviceDefaults'
@@ -152,7 +161,9 @@ import { diagnosticText as t, diagnosticCode as label } from '../i18n/protocolDi
 import DeviceConnectionFields from './DeviceConnectionFields.vue'
 
 const props = defineProps<{ project: ProjectConfig | null }>()
+const emit = defineEmits<{ askAssistant: [AiContext] }>()
 const { hasPermission } = usePermissions()
+const canAsk = computed(() => hasPermission(PERMISSIONS.aiUse))
 const canRun = computed(() => hasPermission(PERMISSIONS.protocolDiagnosticsRun) && haCanDispatch.value)
 let preparedWriteIdentity=''
 const canCopyDevice = computed(() => hasPermission(PERMISSIONS.devicesView))

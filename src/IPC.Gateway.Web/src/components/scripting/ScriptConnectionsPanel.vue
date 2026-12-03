@@ -1,7 +1,7 @@
 <template>
   <section>
     <div class="script-toolbar">
-      <a-alert :message="tx('连接串会由网关密钥加密保存；页面重新加载后只显示掩码。')" type="info" :closable="false" />
+      <a-alert :message="tx('连接字符串加密保存。具备管理权限的用户可在编辑时查看。')" type="info" :closable="false" />
       <a-button type="primary" :disabled="!canManage" @click="openCreate">{{ tx('新增连接') }}</a-button>
     </div>
     <GatewayTable
@@ -42,16 +42,26 @@
     </GatewayTable>
     <a-modal
       centered
-      v-model:open="dialogVisible"
+      :open="dialogVisible"
       :title="tx('数据库连接')"
       width="680px"
       destroy-on-close
+      :closable="!saving"
+      :keyboard="!saving"
+      :mask-closable="!saving"
+      @cancel="closeEditor"
     >
+      <a-spin v-if="loadingConnection" :spinning="true">
+        <div class="connection-loading" />
+      </a-spin>
+      <a-alert v-else-if="loadError" type="error" :message="loadError" show-icon />
       <a-form
+        v-else
         :model="form"
         :label-col="{ style: { width: '110px' } }"
         :wrapper-col="{ style: { flex: 1 } }"
         label-align="left"
+        :disabled="saving"
       >
         <a-form-item :label="tx('名称')"><gateway-input v-model="form.name" /></a-form-item>
         <a-form-item :label="tx('数据库类型')">
@@ -74,32 +84,36 @@
             type="textarea"
             :rows="5"
             :placeholder="tx(connectionPlaceholder)"
+            autocomplete="off"
+            autocapitalize="off"
+            :spellcheck="false"
           />
           <span class="connection-hint">{{ tx(providerHint) }}</span>
         </a-form-item>
         <a-form-item :label="tx('连接超时')">
-          <gateway-number-input v-model="form.connectionTimeoutSeconds" :min="1" :max="120" />
-          {{ tx('秒') }}
+          <div class="connection-timeout">
+            <gateway-number-input v-model="form.connectionTimeoutSeconds" class="connection-timeout-input" :min="1" :max="120" />
+            <span>{{ tx('秒') }}</span>
+          </div>
         </a-form-item>
         <a-form-item :label="tx('启用')"><a-switch v-model:checked="form.enabled" /></a-form-item>
       </a-form>
       <template #footer>
-        <a-button @click="dialogVisible = false">{{ tx('取消') }}</a-button>
-        <a-button type="primary" :loading="saving" @click="save">{{ tx('保存') }}</a-button>
+        <a-button :disabled="saving" @click="closeEditor">{{ tx('取消') }}</a-button>
+        <a-button type="primary" :loading="saving" :disabled="loadingConnection || !!loadError" @click="save">{{ tx('保存') }}</a-button>
       </template>
     </a-modal>
   </section>
 </template>
 
 <script setup lang="ts">
-import { formatMessage } from '../../i18n'
-import { notify } from '../../utils/ui'
-import { tx, localizeColumns } from '../../i18n'
-import { tagColor, confirmAction } from '../../utils/ui'
-import { computed, reactive, ref } from 'vue'
+import { formatMessage, localizeColumns, tx } from '../../i18n'
+import { confirmAction, notify, tagColor } from '../../utils/ui'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 
 import {
   deleteScriptConnection,
+  loadScriptConnection,
   saveScriptConnection,
   testScriptConnection,
   type ScriptDatabaseConnection
@@ -109,10 +123,13 @@ import { cloneValue, createConnection, databaseProviderLabel } from './scripting
 defineProps<{ connections: ScriptDatabaseConnection[]; canManage: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const dialogVisible = ref(false)
+const loadingConnection = ref(false)
+const loadError = ref('')
 const saving = ref(false)
 const form = reactive<ScriptDatabaseConnection>(createConnection())
+let editRequest: AbortController | undefined
 const connectionExamples: Record<ScriptDatabaseConnection['provider'], string> = {
-  SqlServer: 'Server=127.0.0.1;Database=Gateway;User Id=sa;Password=密码;TrustServerCertificate=True',
+  SqlServer: 'Server=127.0.0.1;Database=Gateway;User Id=sa;Password=密码;Encrypt=True',
   PostgreSql: 'Host=127.0.0.1;Port=5432;Database=gateway;Username=postgres;Password=密码',
   MySql: 'Server=127.0.0.1;Port=3306;Database=gateway;User ID=root;Password=密码',
   Sqlite: 'Data Source=D:\\data\\gateway.db',
@@ -122,29 +139,58 @@ const connectionExamples: Record<ScriptDatabaseConnection['provider'], string> =
   ClickHouse: 'Host=127.0.0.1;Port=8123;Database=default;Username=default;Password=密码'
 }
 const connectionPlaceholder = computed(() => connectionExamples[form.provider])
-const providerHint = computed(() =>
-  form.provider === 'ClickHouse'
-    ? 'ClickHouse 使用 HTTP/HTTPS 端口（通常为 8123/8443）；UPDATE 需要服务器和表引擎支持轻量更新。'
-    : '请填写该数据库驱动支持的完整连接字符串。'
-)
+const providerHint = computed(() => {
+  if (form.provider === 'ClickHouse') return 'ClickHouse 使用 HTTP/HTTPS 端口（通常为 8123/8443）；UPDATE 需要服务器和表引擎支持轻量更新。'
+  if (form.provider === 'SqlServer') return 'SQL Server 应使用网关信任的证书。若确认连接的是你管理的自签名实例，可保留 Encrypt=True，并显式设置 TrustServerCertificate=True。'
+  return '请填写该数据库驱动支持的完整连接字符串。'
+})
+
+function resetEditor() {
+  editRequest?.abort()
+  editRequest = undefined
+  loadingConnection.value = false
+  loadError.value = ''
+  Object.assign(form, createConnection(), { updatedUtc: undefined })
+  dialogVisible.value = false
+}
+
+onBeforeUnmount(resetEditor)
 
 function openCreate() {
-  Object.assign(form, createConnection())
+  resetEditor()
   dialogVisible.value = true
 }
 
-function openEdit(connection: ScriptDatabaseConnection) {
-  Object.assign(form, cloneValue(connection))
+async function openEdit(connection: ScriptDatabaseConnection) {
+  resetEditor()
+  const request = editRequest = new AbortController()
+  loadingConnection.value = true
   dialogVisible.value = true
+  try {
+    const response = await loadScriptConnection(connection.id, request.signal)
+    if (!request.signal.aborted) Object.assign(form, response.data)
+  } catch (error) {
+    if (!request.signal.aborted) loadError.value = error instanceof Error ? error.message : tx('读取数据库连接失败。')
+  } finally {
+    if (!request.signal.aborted) {
+      editRequest = undefined
+      loadingConnection.value = false
+    }
+  }
+}
+
+function closeEditor() {
+  if (!saving.value) resetEditor()
 }
 
 async function save() {
+  if (saving.value || loadingConnection.value || loadError.value) return
   if (!form.name.trim() || !form.connectionString.trim()) return notify.warning('请填写名称和连接字符串')
   saving.value = true
   try {
     await saveScriptConnection(cloneValue(form))
     notify.success('数据库连接已保存')
-    dialogVisible.value = false
+    resetEditor()
     emit('changed')
   } catch (error) {
     notify.error(error instanceof Error ? error.message : '保存失败')
@@ -188,5 +234,19 @@ async function remove(connection: ScriptDatabaseConnection) {
   display: block;
   margin-top: 6px;
   line-height: 1.5;
+}
+.connection-loading {
+  min-height: 64px;
+}
+.connection-timeout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.connection-timeout-input {
+  flex: 0 1 7rem;
+  width: 7rem;
+  min-width: 0;
 }
 </style>

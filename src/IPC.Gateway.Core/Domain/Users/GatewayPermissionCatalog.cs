@@ -105,6 +105,9 @@ public static class GatewayPermissions
     public const string UploadModels = "models.upload";
     public const string PublishModels = "models.publish";
     public const string TestModels = "models.test";
+    public const string UseAiAssistant = "ai.use";
+    public const string ManageAiConnections = "ai.manage";
+    public const string UseCloudAi = "ai.cloud";
 
     public const string ViewUsers = "users.view";
     public const string CreateUser = "users.create";
@@ -172,6 +175,9 @@ public static class GatewayPermissions
         Action(UploadModels, "上传模型", "模型中心", "上传并检查 ONNX 模型版本。"),
         Action(PublishModels, "发布模型", "模型中心", "将通过检查的模型版本发布给规则和虚拟标签使用。"),
         Action(TestModels, "测试模型", "模型中心", "使用手工或实时标签数据测试模型。"),
+        Page(UseAiAssistant, "智能助手", "智能助手", "使用大模型查询和解读已获授权的网关运行数据。"),
+        Page(ManageAiConnections, "大模型配置", "智能助手", "管理模型连接、发送策略、用量和知识库。"),
+        Action(UseCloudAi, "使用云端模型", "智能助手", "在网关联网策略授权时，向云端模型发送允许的内容。"),
 
         Page(ViewAudit, "审计日志", "审计日志", "查看审计日志。"),
         Action(ExportAudit, "导出审计日志", "审计日志", "导出审计日志 CSV。"),

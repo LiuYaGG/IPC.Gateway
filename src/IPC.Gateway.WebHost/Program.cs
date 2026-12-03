@@ -33,6 +33,11 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+if (args is ["--render-ai-file", var exportFormat])
+{
+    await GatewayAiFileGenerators.RenderChildAsync(exportFormat);
+    return;
+}
 if (args.FirstOrDefault()=="--prepare-driver-trust")
 {
     if (args.Length!=4) throw new ArgumentException("需要传入原始 ZIP、旧程序目录及原更新数据目录。");
@@ -116,6 +121,29 @@ builder.Services.AddSingleton<HaTransportManagementService>();
 builder.Services.AddSingleton<HaDisasterTakeoverService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HaDisasterTakeoverService>());
 builder.Services.AddSingleton<GatewayHistoryQueries>();
+builder.Services.AddSingleton<GatewayAiConfig>();
+builder.Services.AddSingleton<GatewayAiAdmission>();
+builder.Services.AddSingleton<GatewayAiConversationStore>();
+builder.Services.AddSingleton(sp => new IPC.Gateway.Core.Infrastructure.Persistence.GatewayAiArchive(
+    sp.GetRequiredService<IPC.Gateway.Core.Infrastructure.Persistence.SqlSugarConnectionFactory>(),sp.GetRequiredService<GatewayHaClient>()));
+builder.Services.AddSingleton<GatewayAiFileData>();
+builder.Services.AddSingleton<GatewayAiPluginStore>();
+builder.Services.AddSingleton<GatewayAiMcpClient>();
+builder.Services.AddSingleton<GatewayAiMcpPackages>();
+builder.Services.AddSingleton<GatewayAiMcpServers>();
+builder.Services.AddSingleton<GatewayAiMcpExcel>();
+builder.Services.AddSingleton<GatewayAiPluginCompatibility>();
+builder.Services.AddSingleton<GatewayAiFileGenerators>();
+builder.Services.AddSingleton<GatewayAiFiles>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayAiFiles>());
+builder.Services.AddSingleton<GatewayAiKnowledge>();
+builder.Services.AddSingleton<GatewayAiReadTools>();
+builder.Services.AddSingleton<GatewayAiDraftService>();
+builder.Services.AddSingleton<GatewayAiOperations>();
+builder.Services.AddSingleton<GatewayAiChat>();
+builder.Services.AddSingleton<GatewayAiAlarmWorker>();
+builder.Services.AddSingleton<IPC.EdgeGateway.IGatewayRuleAlarmObserver>(sp => sp.GetRequiredService<GatewayAiAlarmWorker>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayAiAlarmWorker>());
 builder.Services.AddSingleton<GatewayStartupState>();
 builder.Services.AddHostedService<GatewayRuntimeHostedService>();
 builder.Services.AddHostedService<SharedArtifactSynchronization>();
@@ -305,6 +333,7 @@ app.MapGatewayUpdateWorkerEndpoints();
 app.MapGatewayWatchdogEndpoints();
 app.MapGatewayScriptEndpoints();
 app.MapGatewayModelEndpoints();
+app.MapGatewayAi();
 app.MapFallback(async context =>
 {
     if (context.Request.Path.StartsWithSegments("/api"))

@@ -37,6 +37,19 @@ public sealed class GatewayDeviceTemplateService
 
     public GatewayDeviceTemplateApplyResult Apply(string templateId, GatewayDeviceTemplateApplyRequest request)
     {
+        var device = Prepare(templateId, request, _gateway.GetChannels(), _gateway.GetDevices());
+        DeviceConfigurationDto savedDevice = _gateway.AddDevice(device);
+        return new GatewayDeviceTemplateApplyResult
+        {
+            Device = savedDevice,
+            AddedGroupCount = device.Groups.Count,
+            AddedTagCount = device.Groups.Sum(group => group.Tags.Count)
+        };
+    }
+
+    internal static SaveDeviceConfigurationCommand Prepare(string templateId, GatewayDeviceTemplateApplyRequest request,
+        IEnumerable<ChannelConfigurationDto> channels, IEnumerable<DeviceConfigurationDto> devices)
+    {
         DeviceTemplateDefinition template = GetTemplates().FirstOrDefault(item => string.Equals(item.TemplateId, templateId, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("Device template was not found: " + templateId);
         request ??= new GatewayDeviceTemplateApplyRequest();
@@ -44,29 +57,21 @@ public sealed class GatewayDeviceTemplateService
             throw new ArgumentException("请输入设备主机地址。");
 
         string deviceName = string.IsNullOrWhiteSpace(request.DeviceName) ? template.Name : request.DeviceName.Trim();
-        if (_gateway.GetDevices().Any(item => string.Equals(item.Name, deviceName, StringComparison.OrdinalIgnoreCase)))
+        if (devices.Any(item => string.Equals(item.Name, deviceName, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Device already exists: " + deviceName);
 
         if (request.Port is < 0 or > 65535 || request.Station is < 0 or > 255)
             throw new ArgumentException("端口或站号超出范围。");
         if (template.DefaultStation.HasValue && template.Protocol != "ModbusTcp" && request.Station == 0)
             throw new ArgumentException("此设备的站号从 1 开始。");
-        var compatible = _gateway.GetChannels().Where(channel =>
+        var compatible = channels.Where(channel =>
             string.Equals(channel.Protocol, template.Protocol, StringComparison.OrdinalIgnoreCase) &&
             (string.IsNullOrEmpty(template.DriverId) || string.Equals(channel.DriverId, template.DriverId, StringComparison.OrdinalIgnoreCase))).ToList();
         var channel = string.IsNullOrWhiteSpace(request.ChannelId) ? compatible.FirstOrDefault() :
             compatible.FirstOrDefault(c => string.Equals(c.Id, request.ChannelId, StringComparison.OrdinalIgnoreCase));
         if (channel == null && (!string.IsNullOrWhiteSpace(request.ChannelId) || !BuiltIn.Contains(template)))
             throw new ArgumentException("请先创建并选择与模板协议、驱动一致的通道。");
-        var device = CreateDevice(template, request, deviceName, channel);
-        DeviceConfigurationDto savedDevice = _gateway.AddDevice(device);
-
-        return new GatewayDeviceTemplateApplyResult
-        {
-            Device = savedDevice,
-            AddedGroupCount = device.Groups.Count,
-            AddedTagCount = device.Groups.Sum(group => group.Tags.Count)
-        };
+        return CreateDevice(template, request, deviceName, channel);
     }
 
     private static SaveDeviceConfigurationCommand CreateDevice(DeviceTemplateDefinition template, GatewayDeviceTemplateApplyRequest request, string deviceName, ChannelConfigurationDto? channel)

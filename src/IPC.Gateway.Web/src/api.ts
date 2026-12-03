@@ -1743,7 +1743,7 @@ export async function request<T>(url: string, init?: RequestInit, legacyFallback
   for(let attempt=0;;attempt++){
   try {
     const headers=new Headers(init?.headers);
-    if(!headers.has("Content-Type"))headers.set("Content-Type","application/json");
+    if(!headers.has("Content-Type") && !(init?.body instanceof FormData))headers.set("Content-Type","application/json");
     if(approvalTicket)headers.set("X-IPC-Reauth",approvalTicket);
     response = await fetch(url, { ...init, credentials: "include", headers });
   } catch (error) {
@@ -2984,6 +2984,7 @@ export interface AlarmHistoryRow {
 
 export type HistoryOptionLevel = 'channel' | 'device' | 'group' | 'tag'
 export interface AlarmHistoryQuery extends HistoryRecordFilters {
+  eventId?: string
   from?: string
   to?: string
   snapshot?: number

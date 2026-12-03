@@ -18,7 +18,7 @@ internal static class RuleReplayEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(1_048_576));
     }
 
-    private static async Task<IResult> Replay(HttpContext context, ReplayRequest request,
+    internal static async Task<IResult> Replay(HttpContext context, ReplayRequest request,
         GatewayCoreService gateway, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var user = context.User;

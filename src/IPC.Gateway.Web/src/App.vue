@@ -84,6 +84,13 @@
           <div class="top-actions">
             <a-button v-if="haCapabilities?.mode==='Cluster' && canAccessView('highAvailability')" type="link" @click="activeView='highAvailability'">{{ haCapabilities.connectedNode }} · {{ haLabel(haCapabilities.localRole) }}</a-button>
             <span v-else-if="haCapabilities?.mode==='Cluster'">{{ haCapabilities.connectedNode }} · {{ haLabel(haCapabilities.localRole) }}</span>
+            <a-tooltip v-if="assistantWaitingCount" :title="tx('智能助手等待回复')">
+              <a-badge :count="assistantWaitingCount">
+                <a-button type="text" :aria-label="tx('智能助手等待回复')" @click="openLatestClarification">
+                  <template #icon><BellOutlined /></template>
+                </a-button>
+              </a-badge>
+            </a-tooltip>
             <LanguageSwitcher @change="handleLanguageSelection" />
             <div class="refresh-state">
               <span>{{ tx(autoRefresh ? streamState : '手动刷新') }}</span>
@@ -102,7 +109,7 @@
         </a-layout-header>
         <a-layout-content
           class="content"
-          :class="{ 'content--fill': activeView === 'devices' || activeView === 'audit' }"
+          :class="{ 'content--fill': fillView }"
         >
           <div class="page-heading">
             <h1>{{ tx(pageTitle) }}</h1>
@@ -112,7 +119,7 @@
             ref="pageBody"
             class="page-body"
             :class="{
-              'page-body--fill': activeView === 'devices' || activeView === 'audit',
+              'page-body--fill': fillView,
               'page-body--big': activeView === 'bigScreen',
               'page-body--tables-fill': ['flowRules', 'scripts', 'models', 'security', 'users', 'roles', 'permissions', 'highAvailability'].includes(
                 activeView
@@ -154,15 +161,19 @@
                 :runtime-tags="runtimeTags"
                 :enabled-tag-keys="projectScope.tagKeys"
                 :good-tags-by-device="goodTagsByDevice"
+                :ai-evidence="deviceEvidence"
                 @changed="handleDevicesChanged"
                 @editing-state="deviceEditing = $event"
+                @ask-assistant="openAiAssistant"
               />
               <FlowRulesView
                 v-else-if="activeView === 'flowRules'"
                 :project="project"
                 :status="status?.flowRuleEngine"
+                :assistant-draft="flowRuleDraft"
                 @changed="handleRulesChanged"
                 @editing-state="flowRulesEditing = $event"
+                @assistant-draft-opened="flowRuleDraft = undefined"
               />
               <MqttView
                 v-else-if="activeView === 'mqtt'"
@@ -172,7 +183,7 @@
                 :reset-revision="mqttResetRevision"
                 @persist-mqtt="persistMqtt"
               />
-              <ProtocolDiagnosticsView v-else-if="activeView === 'protocolDiagnostics'" :project="project" />
+              <ProtocolDiagnosticsView v-else-if="activeView === 'protocolDiagnostics'" :project="project" @ask-assistant="openAiAssistant" />
               <OpcUaView
                 v-else-if="activeView === 'opcUa'"
                 :opc-ua="opcUa"
@@ -184,17 +195,27 @@
               <HistoryView
                 v-else-if="activeView === 'history'"
                 :history="history"
+                :project="project"
                 :status="status?.history"
                 :saving="loading"
                 :can-save="hasPermission(PERMISSIONS.historyEdit)"
+                :ai-evidence="historyEvidence"
                 @persist-history="persistHistory"
+                @ask-assistant="openAiAssistant"
               />
-              <ScriptingView v-else-if="activeView === 'scripts'" :project="project" />
+              <ScriptingView v-else-if="activeView === 'scripts'" :project="project" :assistant-draft="scriptDraft" :assistant-revision="assistantScriptRevision"
+                @assistant-draft-opened="scriptDraft = undefined" />
               <ModelCenterView
                 v-else-if="activeView === 'models'"
                 :project="project"
                 :runtime-tags="status?.tags ?? []"
               />
+              <AiAssistantView v-else-if="activeView === 'aiAssistant'" :launch="aiLaunch" :can-open-evidence="canOpenAiEvidence"
+                :can-open-operation="canOpenAiOperation" :requested-session="requestedAiSession" :notification-permission="assistantNotificationPermission"
+                @clarification-attention="receiveAssistantAttention" @enable-clarification-notifications="enableAssistantNotifications"
+                @evidence="openAiEvidence" @operation="openAiOperation"
+                @operation-applied="refreshAfterAiOperation" @configure-mcp="openAiMcpConfig" @expired="handleHaReauthenticate" />
+              <AiConfigView v-else-if="activeView === 'aiConfig'" :can-install-plugins="currentUserRole === 'Admin'" :mcp-request="aiMcpConfigRequest" />
               <AuditView v-else-if="activeView === 'audit'" />
               <SecurityView v-else-if="activeView === 'security'" />
               <HighAvailabilityView v-else-if="activeView === 'highAvailability'" :scope="currentUserIdentity" @reauthenticate="handleHaReauthenticate" />
@@ -240,6 +261,7 @@ import {
   ShareAltOutlined as Share,
   LogoutOutlined as SwitchButton,
   AuditOutlined as Tickets,
+  BellOutlined,
   TeamOutlined as UserFilled
 } from '@ant-design/icons-vue'
 import {
@@ -257,6 +279,7 @@ import {
   saveOpcUa,
   saveStorageHealth,
   type DeviceRuntimeStatus,
+  type FlowRuleDefinition,
   type GatewayHealthResponse,
   type GatewayStatus,
   type HistoryConfig,
@@ -307,9 +330,14 @@ import { clearDeviceViewStates, deviceViewScope } from './utils/deviceViewState'
 import { connectRuntimeEvents, deviceKey, setLatestTag, tagKey, type RuntimeChanges } from './utils/runtimeStream'
 import { useGatewayStartup } from './utils/gatewayStartup'
 import { createPermissionSet, PermissionContextKey, PERMISSIONS, normalizePermission } from './utils/permissions'
+import type { AiContext, AiEvidence, AiOperation } from './aiApi'
+import { useAiClarificationAttention, type AiClarificationAttention } from './utils/aiClarificationAttention'
+import type { GatewayScriptDefinition } from './scriptingApi'
 
 const ProtocolDiagnosticsView = defineAsyncComponent(() => import('./components/ProtocolDiagnosticsView.vue'))
 const HighAvailabilityView = defineAsyncComponent(() => import('./components/ha/HighAvailabilityView.vue'))
+const AiAssistantView = defineAsyncComponent(() => import('./components/AiAssistantView.vue'))
+const AiConfigView = defineAsyncComponent(() => import('./components/AiConfigView.vue'))
 const defaultStartupView = 'bigScreen'
 const authenticated = ref(localStorage.getItem('ipc.gateway.authenticated') === 'true')
 const { state: startupState, check: checkStartup, observe: observeStartup } = useGatewayStartup()
@@ -325,8 +353,23 @@ const startupMessage = computed(() => {
 })
 const currentUserIdentity = ref('')
 const currentUserName = ref('')
+const currentUserRole = ref('')
 const currentLoginName = ref('')
 const activeView = ref(defaultStartupView)
+const fillView = computed(() => ['devices', 'audit', 'aiAssistant'].includes(activeView.value))
+const aiLaunch = shallowRef<AiContext>()
+const requestedAiSession = shallowRef<{ id: string }>()
+const {
+  count: assistantWaitingCount, latestSession: latestClarificationSession, permission: assistantNotificationPermission,
+  receive: receiveClarificationAttention, refresh: refreshClarificationAttention, clear: clearClarificationAttention,
+  enableNotifications: enableAssistantNotifications
+} = useAiClarificationAttention(openClarificationSession, () => notify.info('智能助手等待回复'))
+const aiMcpConfigRequest = ref(0)
+const deviceEvidence = shallowRef<AiEvidence>()
+const historyEvidence = shallowRef<AiEvidence>()
+const flowRuleDraft = shallowRef<FlowRuleDefinition>()
+const scriptDraft = shallowRef<GatewayScriptDefinition>()
+const assistantScriptRevision = ref(0)
 const pageBody = ref<HTMLElement>()
 const pageScroll = new Map<string, { top: number; left: number }>()
 const mqttResetRevision = ref(0)
@@ -403,6 +446,8 @@ const pageTitle = computed(
       history: '历史库',
       scripts: '脚本中心',
       models: '模型中心',
+      aiAssistant: '智能助手',
+      aiConfig: '大模型配置',
       audit: '审计日志',
       security: '工业安全',
       highAvailability: '高可用',
@@ -414,7 +459,7 @@ const pageTitle = computed(
 )
 
 const pageSection = computed(() => {
-  if (['bigScreen', 'topology', 'dashboard'].includes(activeView.value)) return '运行'
+  if (['bigScreen', 'topology', 'dashboard', 'aiAssistant'].includes(activeView.value)) return '运行'
   if (['devices', 'flowRules', 'history', 'scripts', 'models'].includes(activeView.value)) return '配置'
   if (['mqtt', 'opcUa', 'protocolDiagnostics'].includes(activeView.value)) return '通讯'
   return '系统'
@@ -432,6 +477,8 @@ const viewPermissions: Record<string, string[]> = {
   history: [PERMISSIONS.historyView],
   scripts: [PERMISSIONS.scriptsView],
   models: [PERMISSIONS.modelsView],
+  aiAssistant: [PERMISSIONS.aiUse],
+  aiConfig: [PERMISSIONS.aiManage],
   audit: [PERMISSIONS.auditView],
   security: [PERMISSIONS.securityView],
   highAvailability: [PERMISSIONS.haView],
@@ -444,6 +491,7 @@ const viewOrder = [
   'bigScreen',
   'topology',
   'dashboard',
+  'aiAssistant',
   'devices',
   'flowRules',
   'history',
@@ -452,6 +500,7 @@ const viewOrder = [
   'mqtt',
   'opcUa',
   'protocolDiagnostics',
+  'aiConfig',
   'audit',
   'security',
   'highAvailability',
@@ -467,6 +516,94 @@ provide(PermissionContextKey, {
   hasPermission,
   hasAnyPermission
 })
+
+function openAiAssistant(context: AiContext) {
+  if (!canAccessView('aiAssistant')) return
+  aiLaunch.value = { ...context }
+  activeView.value = 'aiAssistant'
+}
+
+function openClarificationSession(id: string) {
+  if (!canRefreshClarificationAttention()) return
+  requestedAiSession.value = { id }
+  activeView.value = 'aiAssistant'
+}
+
+function openLatestClarification() {
+  if (latestClarificationSession.value) openClarificationSession(latestClarificationSession.value)
+}
+
+function canRefreshClarificationAttention() {
+  return authenticated.value && Boolean(currentUserIdentity.value) && startupState.value === 'ready' && canAccessView('aiAssistant')
+}
+
+function refreshAssistantAttention() {
+  if (canRefreshClarificationAttention()) void refreshClarificationAttention()
+}
+
+function receiveAssistantAttention(event: AiClarificationAttention) {
+  if (canAccessView('aiAssistant')) receiveClarificationAttention(event)
+}
+
+function openAiMcpConfig() {
+  if (!canAccessView('aiConfig')) return
+  aiMcpConfigRequest.value++
+  activeView.value = 'aiConfig'
+}
+
+function canOpenAiEvidence(item: AiEvidence) {
+  if (item.kind === 'alarm') return Boolean(item.sourceId && canAccessView('history'))
+  if (item.kind === 'history' || item.kind === 'trend') return Boolean(item.deviceId && item.tagId && item.timestamp && canAccessView('history'))
+  if (item.kind === 'tag' || item.kind === 'diagnostic' || item.kind === 'config' || item.kind === 'trend-query')
+    return Boolean(item.deviceId && canAccessView('devices'))
+  return false
+}
+
+function openAiEvidence(item: AiEvidence) {
+  if (!canOpenAiEvidence(item)) return
+  if (item.kind === 'alarm' || item.kind === 'history' || item.kind === 'trend') {
+    historyEvidence.value = item.kind === 'trend' ? { ...item, kind: 'history' } : { ...item }
+    activeView.value = 'history'
+  } else {
+    deviceEvidence.value = { ...item }
+    activeView.value = 'devices'
+  }
+}
+
+function aiOperationView(operation: AiOperation) {
+  return operation.view === 'opcua' ? 'opcUa' : operation.view ?? ''
+}
+
+function canOpenAiOperation(operation: AiOperation) {
+  const view = aiOperationView(operation)
+  if (!Object.hasOwn(viewPermissions, view) || !canAccessView(view)) return false
+  if (operation.mode === 'view') return true
+  if (operation.mode !== 'draft' || !operation.data || typeof operation.data !== 'object') return false
+  if (view === 'flowRules') {
+    const draft = operation.data as Partial<FlowRuleDefinition>
+    return hasPermission(PERMISSIONS.flowRulesCreate) && typeof draft.name === 'string' && Array.isArray(draft.nodes) && Array.isArray(draft.edges)
+  }
+  if (view === 'scripts') {
+    const draft = operation.data as Partial<GatewayScriptDefinition>
+    return hasPermission(PERMISSIONS.scriptsEdit) && typeof draft.name === 'string' && typeof draft.sourceCode === 'string' &&
+      (draft.scriptType === 'DatabaseWrite' || draft.scriptType === 'TagLinkage' || draft.scriptType === 'ValueTransform')
+  }
+  return false
+}
+
+function openAiOperation(operation: AiOperation) {
+  if (!canOpenAiOperation(operation)) return
+  const view = aiOperationView(operation)
+  if (operation.mode === 'draft' && view === 'flowRules') flowRuleDraft.value = operation.data as FlowRuleDefinition
+  if (operation.mode === 'draft' && view === 'scripts') scriptDraft.value = operation.data as GatewayScriptDefinition
+  activeView.value = view
+}
+
+function refreshAfterAiOperation(operation: AiOperation) {
+  if (operation.view === 'scripts') assistantScriptRevision.value++
+  if (operation.view === 'devices' && !['tag-write', 'point-table-export', 'point-table-sample'].includes(operation.kind) || operation.view === 'flowRules' &&
+    operation.kind !== 'flow-rule-replay' && operation.kind !== 'flow-rule-validate') void refresh({ silent: true })
+}
 
 const languageSelectionRevision = ref(0)
 let languageSyncVersion = 0
@@ -553,6 +690,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange',pollRole)
   window.addEventListener('keydown', handleLoginEnter, true)
   document.addEventListener('visibilitychange', onVisibilityChanged)
+  window.addEventListener('focus', refreshAssistantAttention)
 })
 
 onBeforeUnmount(() => {
@@ -562,6 +700,7 @@ onBeforeUnmount(() => {
   pendingSwitchoverRequest?.abort()
   unmounted = true
   document.removeEventListener('visibilitychange', onVisibilityChanged)
+  window.removeEventListener('focus', refreshAssistantAttention)
   window.removeEventListener('keydown', handleLoginEnter, true)
   stopRuntimeEvents()
   refreshController?.abort()
@@ -584,6 +723,7 @@ watch(startupState, async (state, _, onCleanup) => {
     currentUserIdentity.value=session.user.id || session.user.username
     currentUserName.value=session.user.displayName || session.user.username
     currentLoginName.value=session.user.username
+    currentUserRole.value=session.user.role
     currentPermissions.value=session.permissions || []
     showLocalManagement()
   } catch (error) {
@@ -598,12 +738,17 @@ watch(authenticated, async (value) => {
     clearSessionData()
     currentUserIdentity.value = ''
     currentUserName.value = ''
+    currentUserRole.value = ''
     currentLoginName.value = ''
     await nextTick()
     clearDeviceViewStates()
   }
 })
 watch(currentPermissions, ensureActiveViewAllowed)
+watch([canRefreshClarificationAttention, sessionScopeRevision], ([available]) => {
+  if (available) void refreshClarificationAttention()
+  else clearClarificationAttention()
+}, { immediate: true })
 watch([activeView, sessionScopeRevision], async ([view, scope], [previous, previousScope]) => {
   void pollPendingSwitchover()
   const body = pageBody.value
@@ -696,6 +841,7 @@ async function refresh(options: { silent: boolean; reconnectOnly?: boolean; rese
     if (scopeChanged) clearSessionData()
     currentUserIdentity.value = identity
     currentUserName.value = session.user.displayName || session.user.username || ''
+    currentUserRole.value = session.user.role
     currentLoginName.value = session.user.username || ''
     currentPermissions.value = permissions
     ensureActiveViewAllowed()
@@ -765,6 +911,10 @@ function clearSessionData() {
   haCapabilities.value=null
   deferredProject = undefined
   pageScroll.clear()
+  aiLaunch.value = deviceEvidence.value = historyEvidence.value = undefined
+  requestedAiSession.value = undefined
+  clearClarificationAttention()
+  flowRuleDraft.value = scriptDraft.value = undefined
   sessionScopeRevision.value++
   sync.value = null
   project.value = null
@@ -957,8 +1107,10 @@ function onVisibilityChanged() {
   if (document.hidden) {
     stopRuntimeEvents()
     if (autoRefresh.value) streamState.value = '已暂停'
-  } else if (authenticated.value && autoRefresh.value && !refreshController) {
-    void refresh({ silent: true, reconnectOnly: true })
+  } else {
+    refreshAssistantAttention()
+    if (authenticated.value && autoRefresh.value && !refreshController)
+      void refresh({ silent: true, reconnectOnly: true })
   }
 }
 

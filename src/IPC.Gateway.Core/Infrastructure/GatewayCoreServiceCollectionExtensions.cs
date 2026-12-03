@@ -61,7 +61,8 @@ public static class GatewayCoreServiceCollectionExtensions
             sp.GetService<IModelInferenceService>(),
             sp.GetService<IValueTransformScriptRuntime>(),
             sp.GetRequiredService<GatewayMessageLanguage>(),
-            sp.GetService<IPC.Plc.Communication.Core.IPlcWriteAttemptAuthorizer>()));
+            sp.GetService<IPC.Plc.Communication.Core.IPlcWriteAttemptAuthorizer>(),
+            sp.GetService<IGatewayRuleAlarmObserver>()));
 
         services.AddSingleton<IGatewayProjectApplicationService, GatewayProjectApplicationService>();
         services.AddSingleton<IGatewayDeviceConfigurationApplicationService, GatewayDeviceConfigurationApplicationService>();

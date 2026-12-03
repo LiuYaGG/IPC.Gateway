@@ -12,7 +12,18 @@ internal static class HistoryPageWorkbook
     private const string OfficeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private const string PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
     private const string Types = "http://schemas.openxmlformats.org/package/2006/content-types";
-    private const int CellLimit = 32767;
+    internal const int CellLimit = 32767;
+
+    internal static IEnumerable<string> SplitCellText(string text)
+    {
+        for (int offset = 0; offset < text.Length;)
+        {
+            int length = Math.Min(CellLimit, text.Length - offset);
+            if (offset + length < text.Length && char.IsHighSurrogate(text[offset + length - 1])) length--;
+            yield return text.Substring(offset, length);
+            offset += length;
+        }
+    }
 
     public static void Write(Stream destination, IReadOnlyList<HistoryValueRow> rows, bool english, CancellationToken ct, TimeZoneInfo? timeZone = null)
     {
@@ -61,17 +72,13 @@ internal static class HistoryPageWorkbook
             int sheetRow = 1;
             foreach (var field in overflow)
             {
-                int offset = 0;
                 int part = 0;
-                while (offset < field.Value.Length)
+                foreach (string chunk in SplitCellText(field.Value))
                 {
                     ct.ThrowIfCancellationRequested();
-                    int length = Math.Min(CellLimit, field.Value.Length - offset);
-                    if (char.IsHighSurrogate(field.Value[offset + length - 1]) && offset + length < field.Value.Length) length--;
                     if (++sheetRow > 1048576) throw new InvalidDataException("The history page exceeds the Excel worksheet row limit.");
                     WriteRow(sheet, sheetRow, [field.Row.ToString(CultureInfo.InvariantCulture), field.Column,
-                        (++part).ToString(CultureInfo.InvariantCulture), field.Value.Substring(offset, length)]);
-                    offset += length;
+                        (++part).ToString(CultureInfo.InvariantCulture), chunk]);
                 }
             }
             sheet.WriteEndElement();

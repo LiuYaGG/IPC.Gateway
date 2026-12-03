@@ -67,6 +67,12 @@ public sealed class GatewayAlarmRecord
 public sealed record GatewayAlarmPage(long Total, IReadOnlyList<GatewayAlarmRecord> Items, long Snapshot = 0);
 internal readonly record struct AlarmTagState(string State, double Threshold);
 
+public interface IGatewayRuleAlarmObserver
+{
+    // This runs on the producer thread after commit. Implementations should enqueue work without blocking.
+    void OnRuleAlarmRecorded(GatewayAlarmRecord record);
+}
+
 /// <summary>Pending alarms remain durable independently of ordinary history and MQTT outbox limits.</summary>
 public sealed partial class GatewayAlarmJournal
 {
@@ -78,6 +84,7 @@ public sealed partial class GatewayAlarmJournal
     private volatile bool _initialized;
     private readonly IGatewayDatabaseOwner? _owner;
     private readonly SharedAlarmJournal? _shared;
+    private readonly IGatewayRuleAlarmObserver? _ruleAlarmObserver;
     private SharedAlarmJournal? Shared => _owner?.IsCluster == true || _owner?.ManagedStandalone == true ? _shared : null;
     internal long? CurrentEpoch => Shared != null ? _owner!.Epoch : null;
     internal bool MayPersist(long? expected) =>
@@ -92,11 +99,13 @@ public sealed partial class GatewayAlarmJournal
 
 
     public GatewayAlarmJournal(string databasePath, Func<LocalHistoryOptions>? retention = null,
-        GatewayDatabaseOptions? database = null, IGatewayDatabaseOwner? owner = null)
+        GatewayDatabaseOptions? database = null, IGatewayDatabaseOwner? owner = null,
+        IGatewayRuleAlarmObserver? ruleAlarmObserver = null)
     {
         _path = Path.GetFullPath(databasePath);
         _retention = retention;
         _owner = owner;
+        _ruleAlarmObserver = ruleAlarmObserver;
         if (owner != null) _shared = new SharedAlarmJournal(new SqlSugarConnectionFactory(database ?? throw new ArgumentNullException(nameof(database))), owner);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = _path, DefaultTimeout = 5, ForeignKeys = true }.ToString();
     }
@@ -203,12 +212,24 @@ public sealed partial class GatewayAlarmJournal
         if (string.IsNullOrWhiteSpace(record.EventId)) record.EventId = Guid.NewGuid().ToString("N");
         record.Source = "rule";
         record.Timestamp = record.Timestamp == default ? DateTime.UtcNow : record.Timestamp.ToUniversalTime();
-        if (Shared is { } shared) { shared.Enqueue(record,publish); return record.EventId; }
-        using var connection = Open();
-        using var tx = connection.BeginTransaction();
-        using var insert = CreateInsert(connection, tx);
-        Insert(insert, record, publish);
-        tx.Commit();
+        bool recorded;
+        if (Shared is { } shared)
+        {
+            recorded = shared.Enqueue(record, publish);
+        }
+        else
+        {
+            using var connection = Open();
+            using var tx = connection.BeginTransaction();
+            using var insert = CreateInsert(connection, tx);
+            recorded = Insert(insert, record, publish);
+            tx.Commit();
+        }
+        if (recorded && _ruleAlarmObserver != null && GatewayAlarmRecord.IsActiveEvent(record.EventType))
+        {
+            try { _ruleAlarmObserver.OnRuleAlarmRecorded(record); }
+            catch (Exception ex) { IPC.IpcLogService.WriteError("Rule alarm observer failed after commit.", ex); }
+        }
         return record.EventId;
     }
 
@@ -230,7 +251,7 @@ public sealed partial class GatewayAlarmJournal
         return command;
     }
 
-    private static void Insert(SqliteCommand command, GatewayAlarmRecord record, bool publish)
+    private static bool Insert(SqliteCommand command, GatewayAlarmRecord record, bool publish)
     {
         var p = command.Parameters;
         p["$id"].Value = record.EventId;
@@ -244,8 +265,7 @@ public sealed partial class GatewayAlarmJournal
         p["$qos"].Value = Math.Clamp(record.Qos, 1, 2);
         // A changed recovery delay cannot overtake the same rule/tag's pending activation.
         p["$key"].Value = publish && record.Source == "rule" ? JsonSerializer.Serialize(new[] { record.RuleId, record.DeviceId, record.TagId }) : string.Empty;
-        if (command.ExecuteNonQuery() > 0)
-            TrackOccurrence(command.Connection!, command.Transaction!, record);
+        return command.ExecuteNonQuery() > 0 && TrackOccurrence(command.Connection!, command.Transaction!, record);
     }
 
     internal void CleanupIfDue()

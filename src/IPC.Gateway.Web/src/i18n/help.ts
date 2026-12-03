@@ -155,6 +155,13 @@ export const helpEnglish: Record<string, string> = {
   '启动宽限必须在 0 到 3600 秒之间': 'Startup grace period must be between 0 and 3600 seconds.',
   '启用降采样时必须填写大于 0 的采样间隔': 'Downsampling requires a sampling interval greater than 0.',
   '请填写该数据库驱动支持的完整连接字符串。': 'Enter a complete connection string supported by this database driver.',
+  'SQL Server 应使用网关信任的证书。若确认连接的是你管理的自签名实例，可保留 Encrypt=True，并显式设置 TrustServerCertificate=True。':
+    'Use a SQL Server certificate trusted by the gateway. For a self-signed instance you manage, keep Encrypt=True and explicitly set TrustServerCertificate=True.',
+  'SQL Server 证书链不受信任。请在网关主机安装受信任的颁发机构证书，或在确认信任该实例时在连接字符串中设置 TrustServerCertificate=True。':
+    'The SQL Server certificate chain is not trusted. Install the issuing CA certificate on the gateway host, or set TrustServerCertificate=True in the connection string only if you intend to trust this instance without certificate validation.',
+  '读取数据库连接失败。': 'Could not load the database connection.',
+  '未找到指定数据库连接。': 'The database connection was not found.',
+  '数据库连接已被修改，请重新打开编辑窗口。': 'This database connection changed. Reopen the editor and try again.',
   '写入值必须是有效的 Double 数字。': 'Enter a valid Double value.',
   '允许 UPDATE 时必须配置更新键字段': 'Update key fields are required when UPDATE is allowed.',
   '质量门控匹配方式只能是 In/NotIn': 'Quality gate matching must use In or NotIn.',
@@ -233,8 +240,8 @@ export const helpEnglish: Record<string, string> = {
     'Role IDs must start with a letter and contain only letters, digits, underscores and hyphens.',
   '角色编码需以字母开头，仅支持字母、数字、下划线和短横线。':
     'Role IDs must start with a letter and contain only letters, digits, underscores and hyphens.',
-  '连接串会由网关密钥加密保存；页面重新加载后只显示掩码。':
-    'Connection strings are encrypted with the gateway key and masked after reloading the page.',
+  '连接字符串加密保存。具备管理权限的用户可在编辑时查看。':
+    'Connection strings are encrypted at rest. Users with database management permission can view them when editing.',
   'MQTT 断连阈值必须在 30 到 86400 秒之间': 'MQTT disconnection threshold must be between 30 and 86400 seconds.',
   '标签数量较多，拓扑已自动折叠部分标签节点，避免画布卡顿。':
     'Some tag nodes are collapsed automatically to keep a large topology responsive.',

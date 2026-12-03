@@ -7,9 +7,14 @@
           <template v-if="report?.observedSinceUtc"> · {{ tx('观测起点') }} {{ time(report.observedSinceUtc) }}</template>
         </small>
       </div>
-      <label class="period-picker">{{ tx('有效采集周期') }}
-        <a-select v-model:value="period" size="small" :options="periodOptions" />
-      </label>
+      <a-space wrap>
+        <label class="period-picker">{{ tx('有效采集周期') }}
+          <a-select v-model:value="period" size="small" :options="periodOptions" />
+        </label>
+        <a-button v-if="canAsk" size="small" @click="emit('askAssistant', { title: device.name, deviceId: device.id })">
+          <template #icon><RobotOutlined /></template>{{ tx('询问智能助手') }}
+        </a-button>
+      </a-space>
     </div>
     <a-alert v-if="loadError" type="error" show-icon :message="tx(loadError)" />
     <div class="diag-metrics">
@@ -147,9 +152,11 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ArrowDownOutlined } from '@ant-design/icons-vue'
+import { ArrowDownOutlined, RobotOutlined } from '@ant-design/icons-vue'
 import { request, type ApiResult, type DeviceConfig } from '../api'
 import { locale, tx } from '../i18n'
+import type { AiContext } from '../aiApi'
+import { PERMISSIONS, usePermissions } from '../utils/permissions'
 import { browserTrace, observeBrowserTrace } from '../utils/acquisitionBrowserTrace'
 
 interface Batch {
@@ -174,6 +181,9 @@ interface Report {
   slowTags: SlowTag[]; batches: Batch[]; events: AcquisitionEvent[]; trace?: Trace
 }
 const props = defineProps<{ device: DeviceConfig; active: boolean }>()
+const emit = defineEmits<{ askAssistant: [AiContext] }>()
+const { hasPermission } = usePermissions()
+const canAsk = computed(() => hasPermission(PERMISSIONS.aiUse))
 const report = shallowRef<Report>()
 const period = ref(0)
 const sort = ref<RankingSort>('gap')

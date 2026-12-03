@@ -50,6 +50,10 @@ internal static class TagPreflight
         return report;
     }
 
+    internal static void InspectStaged(ProjectConfig project, DeviceConfig device, IReadOnlyDictionary<TagConfig, int> staged,
+        TagPreflightReport report, CancellationToken token) =>
+        Inspect(project, device, null, staged, report, token);
+
     private static void Inspect(ProjectConfig project, DeviceConfig? device, string? groupId,
         IReadOnlyDictionary<TagConfig, int>? staged, TagPreflightReport report, CancellationToken token)
     {

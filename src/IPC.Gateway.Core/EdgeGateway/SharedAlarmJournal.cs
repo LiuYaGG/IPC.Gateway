@@ -66,12 +66,12 @@ internal sealed partial class SharedAlarmJournal(SqlSugarConnectionFactory facto
         }, expectedEpoch: epoch);
     }
 
-    internal void Enqueue(GatewayAlarmRecord item, bool publish) => Write(db => { Insert(db, item, publish); return 0; });
+    internal bool Enqueue(GatewayAlarmRecord item, bool publish) => Write(db => Insert(db, item, publish));
 
-    private static void Insert(ISqlSugarClient db, GatewayAlarmRecord item, bool publish)
+    private static bool Insert(ISqlSugarClient db, GatewayAlarmRecord item, bool publish)
     {
         var id = Args(("id", item.EventId));
-        if (db.Ado.GetInt($"select count(*) from {Events} where eventid=@id", id) != 0) return;
+        if (db.Ado.GetInt($"select count(*) from {Events} where eventid=@id", id) != 0) return false;
         bool active = GatewayAlarmRecord.IsActiveEvent(item.EventType);
         bool recovery = string.Equals(item.EventType, "recovery", StringComparison.OrdinalIgnoreCase);
         bool correlated = !string.IsNullOrEmpty(item.AlarmCorrelationKey);
@@ -97,7 +97,7 @@ internal sealed partial class SharedAlarmJournal(SqlSugarConnectionFactory facto
                 ("corrname", item.AlarmCorrelationKey ?? ""), ("manual", item.RequireManualHandling ? 1 : 0), ("single", item.IsSingleOccurrence ? 1 : 0),
                 ("cid", item.ChannelId ?? ""), ("did", item.DeviceId ?? ""), ("gid", item.GroupId ?? ""), ("tid", item.TagId ?? ""),
                 ("cn", item.ChannelName ?? ""), ("dn", item.DeviceName ?? ""), ("gn", item.GroupName ?? ""), ("tn", item.TagName ?? "")));
-        if (item.DeliveryOnly || (!correlated && !item.IsSingleOccurrence) || !(recovery || item.ClosePreviousOccurrence)) return;
+        if (item.DeliveryOnly || (!correlated && !item.IsSingleOccurrence) || !(recovery || item.ClosePreviousOccurrence)) return !hidden;
         long seq = Long(db.Ado.GetScalar($"select seq from {Events} where eventid=@id", id));
         db.Ado.ExecuteCommand($"""
             update {Events} set recovered=@stamp,recoveryvalue=@value,restored=@restart,recoveryseq=@seq
@@ -106,7 +106,11 @@ internal sealed partial class SharedAlarmJournal(SqlSugarConnectionFactory facto
         // Out-of-order replacement cannot create a second open occurrence for the same rule/tag.
         if (track && item.ClosePreviousOccurrence && !item.IsSingleOccurrence &&
             db.Ado.GetInt($"select count(*) from {Events} where corr=@corr and seq<@seq and tracked=1 and recovered is null and singleevent=0", Args(("corr", corr), ("seq", seq))) > 0)
+        {
             db.Ado.ExecuteCommand($"update {Events} set tracked=0,hidden=1 where seq=@seq", Args(("seq", seq)));
+            return false;
+        }
+        return !hidden;
     }
 
     internal IReadOnlyList<GatewayAlarmRecord> ReadOpenRules()

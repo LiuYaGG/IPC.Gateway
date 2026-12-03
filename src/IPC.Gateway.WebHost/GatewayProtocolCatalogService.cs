@@ -12,9 +12,11 @@ public sealed class GatewayProtocolCatalogService
         "MitsubishiSerial"
     };
 
-    public IReadOnlyList<GatewayProtocolCatalogItem> GetProtocols()
+    public IReadOnlyList<GatewayProtocolCatalogItem> GetProtocols() => GetProtocols(refresh: true);
+
+    internal IReadOnlyList<GatewayProtocolCatalogItem> GetProtocols(bool refresh)
     {
-        PlcDriverPluginRegistry.RefreshDefaultPlugins();
+        if (refresh) PlcDriverPluginRegistry.RefreshDefaultPlugins();
         return PlcDriverPluginRegistry.GetRegisteredDrivers()
             .Where(driver =>
                 !string.IsNullOrWhiteSpace(driver.Protocol) &&

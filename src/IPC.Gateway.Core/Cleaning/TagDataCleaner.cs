@@ -73,6 +73,7 @@ namespace IPC.Runtime.Cleaning
             valueText = FormatNumber(converted, snapshot.Precision);
             snapshot.Value = value;
             snapshot.ValueText = valueText;
+            snapshot.HistoryDataType = "Double";
             if (!string.IsNullOrWhiteSpace(cleaning.TargetUnit))
             {
                 unit = cleaning.TargetUnit.Trim();
@@ -134,6 +135,7 @@ namespace IPC.Runtime.Cleaning
             {
                 snapshot.Value = previous.Value;
                 snapshot.ValueText = previous.ValueText;
+                snapshot.HistoryDataType = previous.HistoryDataType;
                 snapshot.Unit = previous.Unit;
             }
 
@@ -163,6 +165,7 @@ namespace IPC.Runtime.Cleaning
 
                 snapshot.Value = mapping.CleanValue ?? string.Empty;
                 snapshot.ValueText = mapping.CleanValue ?? string.Empty;
+                snapshot.HistoryDataType = "String";
                 Mark(snapshot, "EnumMapped", "Enum mapping applied.");
                 return;
             }

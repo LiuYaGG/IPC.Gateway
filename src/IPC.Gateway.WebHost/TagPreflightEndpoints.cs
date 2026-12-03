@@ -75,7 +75,7 @@ internal static class TagPreflightEndpoints
 
     private sealed class StalePreview : Exception { }
 
-    private static async Task<IResult> Sample(HttpContext context, TagPreflightRequest r, GatewayCoreService gateway, IGatewayAuditLogStore log)
+    internal static async Task<IResult> Sample(HttpContext context, TagPreflightRequest r, GatewayCoreService gateway, IGatewayAuditLogStore log)
     {
         if (!GatewayAuthEndpoints.CanViewDevices(context.User) || !GatewayAuthEndpoints.CanRunProtocolDiagnostics(context.User))
             return Error(403, "forbidden", "没有协议诊断权限。");

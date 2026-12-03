@@ -27,7 +27,7 @@
         <a-range-picker
           v-model:value="timeRange"
           show-time
-          value-format="YYYY-MM-DDTHH:mm:ss"
+          :value-format="auditTimeFormat"
           :placeholder="[tx('开始时间'), tx('结束时间')]"
         />
       </a-form-item>
@@ -101,6 +101,7 @@ import { formatMessage } from '../i18n'
 import { notify } from '../utils/ui'
 import { tx, localizeColumns } from '../i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
+import dayjs from 'dayjs'
 
 import { DownloadOutlined as Download, ReloadOutlined as Refresh } from '@ant-design/icons-vue'
 import { exportAuditLogs, loadAuditLogs, type GatewayAuditLogEntry } from '../api'
@@ -113,7 +114,12 @@ const { hasPermission } = usePermissions()
 const loading = ref(false)
 const exporting = ref(false)
 const entries = ref<GatewayAuditLogEntry[]>([])
-const timeRange = ref<[string, string] | null>(null)
+const auditTimeFormat = 'YYYY-MM-DDTHH:mm:ss'
+function defaultTimeRange(): [string, string] {
+  const now = dayjs()
+  return [now.subtract(1, 'day').format(auditTimeFormat), now.format(auditTimeFormat)]
+}
+const timeRange = ref<[string, string] | null>(defaultTimeRange())
 const pageOffset = ref(0)
 let loadedOffset = 0
 const page = reactive({
@@ -191,7 +197,7 @@ function resetFilters() {
   filters.outcome = ''
   filters.username = ''
   filters.limit = 20
-  timeRange.value = null
+  timeRange.value = defaultTimeRange()
   pageOffset.value = 0
   refreshAudit()
 }

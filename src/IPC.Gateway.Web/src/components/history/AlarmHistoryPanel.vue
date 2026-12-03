@@ -92,6 +92,9 @@
           <dt v-if="detail.message">{{ tx('消息') }}</dt><dd v-if="detail.message" class="alarm-operator-note">{{ detail.message }}</dd>
         </dl>
         <a-alert v-if="detail.recoveryObservedAfterRestart" type="info" show-icon :message="at('恢复时间为重启后首次观测到恢复的时间，实际恢复时刻未知。')" />
+        <a-alert v-if="summary" type="info" show-icon :message="tx('智能报警摘要')">
+          <template #description><p class="alarm-operator-note">{{ summary.text }}</p><small>{{ summary.model }} · {{ displayTime(summary.at) }}</small></template>
+        </a-alert>
         <a-timeline v-if="detail.acknowledged || detail.handled">
           <a-timeline-item v-if="detail.acknowledged" color="blue">
             <strong>{{ at('已确认') }}</strong> · {{ detail.acknowledged.operator }} · {{ displayTime(detail.acknowledged.timestampUtc) }}
@@ -110,6 +113,9 @@
         <a-alert v-if="workflowError" type="error" show-icon :message="workflowError" />
       </div>
       <template #footer>
+        <a-button v-if="canAsk && detail?.eventId" :disabled="savingAction" @click="askAssistant(detail)">
+          <template #icon><RobotOutlined /></template>{{ tx('询问智能助手') }}
+        </a-button>
         <a-button :disabled="savingAction" @click="detailOpen = false">{{ tx(actionMode ? '取消' : '关闭') }}</a-button>
         <a-button v-if="actionMode" type="primary" :loading="savingAction"
           :disabled="actionMode === 'handle' && !operatorNote.trim()" @click="saveAction">
@@ -122,10 +128,11 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue'
-import { DownloadOutlined, SearchOutlined } from '@ant-design/icons-vue'
+import { DownloadOutlined, RobotOutlined, SearchOutlined } from '@ant-design/icons-vue'
 import { exportAlarmHistory, loadAlarmHistoryPage, recordAlarmOperatorAction, type AlarmHistoryPage, type AlarmHistoryQuery, type AlarmHistoryRow,
   type AlarmProcessingStatus,
   type HistoryOptionLevel, type HistoryRecordFilters, type HistoryRecordOption } from '../../api'
+import { loadAiAlarmSummary, type AiContext, type AiEvidence } from '../../aiApi'
 import { locale, tx } from '../../i18n'
 import { ruleStateText } from '../../i18n/ruleText'
 import { alarmText as at } from '../../i18n/alarmProcessing'
@@ -135,8 +142,10 @@ import AutoHeightTable from '../AutoHeightTable.vue'
 import TablePager from '../controls/TablePager.vue'
 import HistoryPointSelect from './HistoryPointSelect.vue'
 
-const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
+const props = withDefaults(defineProps<{ active?: boolean; aiEvidence?: AiEvidence }>(), { active: true })
+const emit = defineEmits<{ askAssistant: [AiContext] }>()
 const { hasPermission } = usePermissions()
+const canAsk = computed(() => hasPermission(PERMISSIONS.aiUse))
 const canExport = computed(() => hasPermission(PERMISSIONS.historyView) && hasPermission(PERMISSIONS.historyExport))
 const canAcknowledge = computed(() => hasPermission(PERMISSIONS.alarmAcknowledge))
 const canHandle = computed(() => hasPermission(PERMISSIONS.alarmHandle))
@@ -177,12 +186,14 @@ const deactivated = ref(false)
 const error = ref('')
 const detail = shallowRef<AlarmHistoryRow>()
 const detailOpen = ref(false)
+const summary = shallowRef<Awaited<ReturnType<typeof loadAiAlarmSummary>>>()
 const savingAction = ref(false)
 const operatorNote = ref('')
 const workflowError = ref('')
 const actionMode = computed(() => detail.value ? rowAction(detail.value) : undefined)
 let queryController: AbortController | undefined
 let exportController: AbortController | undefined
+let summaryController: AbortController | undefined
 const columns = computed(() => [
   { title: at('发生时间'), key: 'timestamp', width: 185 },
   { title: tx('报警来源'), key: 'path', width: 250 },
@@ -242,6 +253,21 @@ function showDetail(record: AlarmHistoryRow) {
   workflowError.value = ''
   detailOpen.value = true
 }
+function askAssistant(record: AlarmHistoryRow) {
+  if (!record.eventId) return
+  detailOpen.value = false
+  emit('askAssistant', { title: path(record), alarmId: record.eventId })
+}
+watch([detailOpen, detail, canAsk], async ([open, record, allowed]) => {
+  summaryController?.abort()
+  summary.value = undefined
+  if (!open || !record?.eventId || !allowed) return
+  const request = summaryController = new AbortController()
+  try {
+    const result = await loadAiAlarmSummary(record.eventId, request.signal)
+    if (!request.signal.aborted) summary.value = result
+  } catch { /* The optional summary remains hidden when no stored summary is available. */ }
+})
 async function saveAction() {
   const record = detail.value
   const action = actionMode.value
@@ -276,8 +302,22 @@ function resetResult() {
 watch([from, to, processingStatus, () => selected.channel?.id, () => selected.device?.id, () => selected.group?.id, () => selected.tag?.id], resetResult, { flush: 'sync' })
 watch(() => props.active, active => { if (!active) cancelRequests() })
 onActivated(() => { deactivated.value = false })
-onDeactivated(() => { deactivated.value = true; cancelRequests() })
-onBeforeUnmount(cancelRequests)
+onDeactivated(() => { deactivated.value = true; cancelRequests(); summaryController?.abort(); detailOpen.value = false })
+onBeforeUnmount(() => { cancelRequests(); summaryController?.abort() })
+
+watch(() => props.aiEvidence, async evidence => {
+  if (!evidence?.sourceId) return
+  const timestamp = evidence.timestamp ? Date.parse(evidence.timestamp) : NaN
+  if (Number.isFinite(timestamp)) {
+    from.value = localInputTime(new Date(timestamp - 60_000))
+    to.value = localInputTime(new Date(timestamp + 60_000))
+  }
+  await load(1, pageSize.value, { eventId: evidence.sourceId })
+  if (props.aiEvidence !== evidence || deactivated.value || !props.active) return
+  const found = rows.value.find(record => record.eventId === evidence.sourceId)
+  if (found) showDetail(found)
+  else if (!error.value) error.value = '此报警记录已不可用。'
+}, { immediate: true, flush: 'post' })
 
 function submit() {
   if (loading.value || exporting.value) return

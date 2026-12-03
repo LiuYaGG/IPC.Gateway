@@ -2412,6 +2412,13 @@ namespace IPC.Runtime.Engine
             snapshot.RawValueText = PlcValueFormatter.Format(rawValue);
             snapshot.Value = scaledValue ?? string.Empty;
             snapshot.ValueText = TagValueScaler.Format(scaledValue, tag.Scaling);
+            snapshot.HistoryDataType = scaledValue switch
+            {
+                string => nameof(PlcDataType.String),
+                Array when !PlcDataTypeHelper.IsArray(tag.DataType) => "Array",
+                double when tag.Scaling?.Enabled == true => nameof(PlcDataType.Double),
+                _ => snapshot.DataType
+            };
             snapshot.DataType = result.TypeName;
             TagDataCleaner.Clean(snapshot, tag, previousSnapshot);
             ApplyValueTransformCleaning(snapshot, tag, previousSnapshot);
@@ -2498,6 +2505,7 @@ namespace IPC.Runtime.Engine
                 snapshot.Value = result.Value ?? string.Empty;
                 snapshot.ValueText = result.ValueText;
                 snapshot.DataType = result.OutputDataType;
+                snapshot.HistoryDataType = ScriptHistoryType(result);
                 AppendCleaningMark(snapshot, "ValueScript", $"值处理脚本 v{cleaning.ValueScriptVersion} 已执行。");
                 return;
             }
@@ -2512,6 +2520,7 @@ namespace IPC.Runtime.Engine
             {
                 snapshot.Value = previousSnapshot.Value;
                 snapshot.ValueText = previousSnapshot.ValueText;
+                snapshot.HistoryDataType = previousSnapshot.HistoryDataType;
                 snapshot.Unit = previousSnapshot.Unit;
             }
             else
@@ -2526,6 +2535,27 @@ namespace IPC.Runtime.Engine
                 snapshot.ErrorMessage = failureMessage;
             }
             AppendCleaningMark(snapshot, "ValueScriptFailed", failureMessage);
+        }
+
+        private static string ScriptHistoryType(ValueTransformExecutionResult result)
+        {
+            string declared = result.OutputDataType?.Trim() ?? string.Empty;
+            if (declared.Length > 0 && !declared.Equals("Object", StringComparison.OrdinalIgnoreCase))
+                return declared;
+            if (result.Value == null) return "Object";
+
+            Type type = result.Value.GetType();
+            bool array = type.IsArray;
+            if (array) type = type.GetElementType()!;
+            var code = type.IsEnum ? TypeCode.Object : Type.GetTypeCode(type);
+            string element = code switch
+            {
+                TypeCode.Boolean => nameof(PlcDataType.Bool),
+                TypeCode.SByte => nameof(PlcDataType.Int8),
+                TypeCode.Single => nameof(PlcDataType.Float),
+                _ => code.ToString()
+            };
+            return array ? element + "Array" : element;
         }
 
         /// <summary>
@@ -4111,7 +4141,10 @@ namespace IPC.Runtime.Engine
             restored.CleaningAction = persisted.CleaningAction;
             restored.CleaningMessage = persisted.CleaningMessage;
             if (!string.IsNullOrWhiteSpace(persisted.DataType))
+            {
                 restored.DataType = persisted.DataType;
+                restored.HistoryDataType = persisted.HistoryDataType;
+            }
             return restored;
         }
 

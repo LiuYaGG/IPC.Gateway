@@ -61,7 +61,40 @@ function toggle(key: string) {
   else hidden.value.add(key)
 }
 
-function dataFor(samples: TrendSample[]) {
+// Nearby Int64/UInt64 values can be distinct in the journal but identical as JS numbers.
+// Plot their exact differences when the displayed range fits the chart's numeric precision.
+function integerOrigin(lines: TrendLine[]) {
+  if (!lines.some(line => line.samples.some(sample => Math.abs(sample.value) > Number.MAX_SAFE_INTEGER))) return
+  let min: bigint | undefined, max: bigint | undefined
+  for (const line of lines) {
+    for (const sample of line.samples) {
+      if (!/^[+-]?\d{1,20}$/.test(sample.valueText)) return
+      const exact = BigInt(sample.valueText)
+      if (min === undefined || min > exact) min = exact
+      if (max === undefined || max < exact) max = exact
+    }
+  }
+  if (min !== undefined && max !== undefined && max - min <= BigInt(Number.MAX_SAFE_INTEGER)) return min
+}
+
+function chartExponent(lines: TrendLine[]) {
+  let magnitude = 0
+  for (const line of lines) {
+    for (const sample of line.samples) magnitude = Math.max(magnitude, Math.abs(sample.value))
+  }
+  if (magnitude !== 0 && (magnitude < 1e-10 || magnitude >= 1e20))
+    return Number(magnitude.toExponential().split('e')[1])
+  return 0
+}
+
+// Shift via the decimal exponent: a divisor for subnormal doubles may itself underflow.
+function shiftExponent(value: number, shift: number) {
+  if (value === 0) return '0'
+  const [mantissa, exponent] = value.toExponential().split('e')
+  return mantissa + 'e' + (Number(exponent) + shift)
+}
+
+function dataFor(samples: TrendSample[], origin: bigint | undefined, exponent: number) {
   const values: TrendDatum[] = []
   let previous: TrendSample | undefined
   for (let i = 0; i < samples.length; i++) {
@@ -70,7 +103,9 @@ function dataFor(samples: TrendSample[]) {
     if (previous && previous.segment !== sample.segment)
       values.push({ value: [(Date.parse(previous.timestamp) + time) / 2, null], symbolSize: 0 })
     const isolated = previous?.segment !== sample.segment && samples[i + 1]?.segment !== sample.segment
-    values.push({ value: [time, sample.value], history: sample, symbolSize: isolated ? 6 : 0 })
+    const y = origin !== undefined ? Number(BigInt(sample.valueText) - origin) :
+      exponent ? Number(shiftExponent(sample.value, -exponent)) : sample.value
+    values.push({ value: [time, y], history: sample, symbolSize: isolated ? 6 : 0 })
     previous = sample
   }
   return values
@@ -94,9 +129,14 @@ function tooltip(value: unknown) {
 
 function render(resetRange: boolean) {
   if (!chart.value) return
-  const series: LineSeriesOption[] = props.lines.filter(line => !hidden.value.has(line.key)).map(line => ({
+  const visible = props.lines.filter(line => !hidden.value.has(line.key))
+  const origin = integerOrigin(visible)
+  const exponent = origin === undefined ? chartExponent(visible) : 0
+  const formatValue = origin !== undefined ? (value: number) => (origin + BigInt(Math.round(value))).toString() :
+    exponent ? (value: number) => shiftExponent(value, exponent) : undefined
+  const series: LineSeriesOption[] = visible.map(line => ({
     id: line.key, name: line.name, type: 'line', color: line.color, lineStyle: { width: 2 },
-    smooth: 0.35, smoothMonotone: 'x', connectNulls: false, data: dataFor(line.samples), showSymbol: true
+    smooth: 0.35, smoothMonotone: 'x', connectNulls: false, data: dataFor(line.samples, origin, exponent), showSymbol: true
   }))
   const axisTick = new Intl.DateTimeFormat(locale.value, props.range[1] - props.range[0] > 24 * 3600 * 1000
     ? { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }
@@ -108,7 +148,9 @@ function render(resetRange: boolean) {
     grid: { left: 18, right: 24, top: 16, bottom: 47, containLabel: true },
     xAxis: { type: 'time', min: props.range[0], max: props.range[1],
       axisLabel: { hideOverlap: true, formatter: (value: number) => axisTick.format(new Date(value)) } },
-    yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: '#dae6f0' } } },
+    yAxis: { type: 'value', scale: true, minInterval: origin === undefined ? 0 : 1,
+      axisLabel: { formatter: formatValue },
+      splitLine: { lineStyle: { color: '#dae6f0' } } },
     dataZoom: [{ type: 'inside', filterMode: 'none' }, { type: 'slider', bottom: 8, height: 19,
       filterMode: 'none', showDetail: false, showDataShadow: false }],
     series

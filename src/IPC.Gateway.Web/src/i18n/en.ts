@@ -458,6 +458,7 @@ export const english: Record<string, string> = {
   上升: 'Rising',
   下降: 'Falling',
   任意变化: 'Any Change',
+  仅值变化: 'Value Change Only',
   上升沿: 'Rising Edge',
   下降沿: 'Falling Edge',
   点位联动: 'Tag Linkage',

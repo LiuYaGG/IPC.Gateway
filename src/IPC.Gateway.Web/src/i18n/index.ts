@@ -10,7 +10,8 @@ import { opcUaEntryEnglish } from './opcUaEntry'
 import { sensitiveAuthMessages } from './sensitiveAuth'
 import { updateCompatibilityEnglish } from './updateCompatibility'
 import { translateRuntimeMessage } from './runtime'
-Object.assign(english, extraEnglish, helpEnglish, highAvailabilityEnglish, haDisasterEnglish, haTransportEnglish, captchaEnglish, opcUaEntryEnglish, sensitiveAuthMessages, updateCompatibilityEnglish)
+import { aiEnglish } from './ai'
+Object.assign(english, extraEnglish, helpEnglish, highAvailabilityEnglish, haDisasterEnglish, haTransportEnglish, captchaEnglish, opcUaEntryEnglish, sensitiveAuthMessages, updateCompatibilityEnglish, aiEnglish)
 
 export type UiLocale = 'zh-CN' | 'en-US'
 export const localeStorageKey = 'ipc.gateway.locale'

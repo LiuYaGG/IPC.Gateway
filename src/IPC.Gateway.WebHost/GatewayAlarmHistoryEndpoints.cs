@@ -12,7 +12,7 @@ internal static partial class GatewayAlarmHistoryEndpoints
         group.MapGet("", (HttpContext ctx, GatewayHistoryQueries queries, GatewayCoreService gateway) =>
             queries.Run(ctx, queries.UiSlots, async ct =>
             {
-                CheckKeys(ctx, "from", "to", "channelId", "deviceId", "groupId", "tagId", "snapshot", "page", "pageSize", "processingStatus");
+                CheckKeys(ctx, "eventId", "from", "to", "channelId", "deviceId", "groupId", "tagId", "snapshot", "page", "pageSize", "processingStatus");
                 var filter = ParseFilter(ctx);
                 var (page, size) = ParsePagination(ctx);
                 var result = await Task.Run(() => gateway.AlarmJournal.ReadPage(page, size, query: filter, cancellationToken: ct), ct);
@@ -53,6 +53,7 @@ internal static partial class GatewayAlarmHistoryEndpoints
 
     internal static GatewayAlarmQuery ParseFilter(HttpContext ctx) => new()
     {
+        EventId = Id(ctx, "eventId"),
         From = Timestamp(ctx, "from"), To = Timestamp(ctx, "to"),
         ChannelId = Id(ctx, "channelId"), DeviceId = Id(ctx, "deviceId"),
         GroupId = Id(ctx, "groupId", allowEmpty: true), TagId = Id(ctx, "tagId"),

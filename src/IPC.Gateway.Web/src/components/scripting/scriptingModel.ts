@@ -30,7 +30,7 @@ export function databaseProviderLabel(value: unknown) {
 
 export const databaseScriptExample = `// 读取点位并写入已配置的数据库目标；脚本中不能直接执行 SQL。
 var temperature = Tags.ReadDouble("Channel/Device/Group/Temperature");
-var receipt = await Database.InsertAsync("target-id", new
+var receipt = await Database.InsertAsync("温度历史写入", new
 {
     Temperature = temperature,
     CollectedAt = UtcNow

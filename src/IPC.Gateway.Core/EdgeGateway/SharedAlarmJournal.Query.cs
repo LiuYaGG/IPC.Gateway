@@ -36,6 +36,19 @@ internal sealed partial class SharedAlarmJournal
         void Add(string clause, string param, object value) { clauses.Add(clause); args.Add(new(param, value)); }
         if (q.From.HasValue) Add("stamp>=@fromTicks", "@fromTicks", q.From.Value.UtcTicks);
         if (q.To.HasValue) Add("stamp<=@toTicks", "@toTicks", q.To.Value.UtcTicks);
+        if (q.EventId != null) Add("eventid=@eventId", "@eventId", q.EventId);
+        if (q.PointNames is { } names)
+        {
+            Add("channame=@channelName", "@channelName", names.Channel);
+            Add("devname=@deviceName", "@deviceName", names.Device);
+            Add("tagname=@tagName", "@tagName", names.Tag);
+            if (names.Group == null) clauses.Add("grpid=''");
+            else
+            {
+                clauses.Add("grpid<>''");
+                Add("grpname=@groupName", "@groupName", names.Group);
+            }
+        }
         foreach (var (column, value) in new[] { ("chanid", q.ChannelId), ("devid", q.DeviceId), ("grpid", q.GroupId), ("tagid", q.TagId) })
             if (value != null) Add($"lower({column})=@{column}", "@" + column, value.ToLowerInvariant());
         if (devices != null)
@@ -66,15 +79,16 @@ internal sealed partial class SharedAlarmJournal
         return (" where " + string.Join(" and ", clauses.Select(s => "(" + s + ")")), args);
     }
 
-    internal GatewayAlarmPage Page(GatewayAlarmQuery query, IReadOnlyCollection<string>? allowed, int size, long offset, CancellationToken ct)
+    internal GatewayAlarmPage Page(GatewayAlarmQuery query, IReadOnlyCollection<string>? allowed, int size, long offset, CancellationToken ct,
+        bool countTotal)
     {
         ct.ThrowIfCancellationRequested();
         using var db = factory.Create();
-        db.Ado.CommandTimeOut = 10;
+        db.Ado.CommandTimeOut = countTotal ? 10 : 3;
         long latest = Long(db.Ado.GetScalar($"select max(seq) from {Events}"));
         long snapshot = Math.Min(latest, query.Snapshot ?? latest);
         var filter = Filter(query, allowed, snapshot);
-        long count = Long(db.Ado.GetScalar($"select count(*) from {Events}" + filter.Where, filter.Params.ToArray()));
+        long count = countTotal ? Long(db.Ado.GetScalar($"select count(*) from {Events}" + filter.Where, filter.Params.ToArray())) : -1;
         ct.ThrowIfCancellationRequested();
         var table = db.Ado.GetDataTable($"select * from {Events}" + filter.Where + " order by seq desc" + Slice(db, offset, size), filter.Params.ToArray());
         ct.ThrowIfCancellationRequested();

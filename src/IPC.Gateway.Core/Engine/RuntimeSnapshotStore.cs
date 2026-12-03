@@ -78,6 +78,7 @@ namespace IPC.Runtime.Engine
             return !string.Equals(previous.RawValueText ?? string.Empty, current.RawValueText ?? string.Empty, StringComparison.Ordinal) ||
                    !string.Equals(previous.ValueText ?? string.Empty, current.ValueText ?? string.Empty, StringComparison.Ordinal) ||
                    !string.Equals(previous.DataType ?? string.Empty, current.DataType ?? string.Empty, StringComparison.OrdinalIgnoreCase) ||
+                   previous.HistoryDataType != current.HistoryDataType || previous.Unit != current.Unit ||
                    previous.Quality != current.Quality ||
                    previous.CleaningApplied != current.CleaningApplied ||
                    !string.Equals(previous.CleaningAction ?? string.Empty, current.CleaningAction ?? string.Empty, StringComparison.Ordinal) ||

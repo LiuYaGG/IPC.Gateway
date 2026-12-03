@@ -322,7 +322,7 @@
           </AutoHeightTable>
         </div>
         <AcquisitionDiagnosticsPanel v-else-if="selectedNode.type === 'device' && selectedDevice && devicePane === 'diagnostics'"
-          :key="selectedNodeKey" :device="selectedDevice" :active="pageActive" />
+          :key="selectedNodeKey" :device="selectedDevice" :active="pageActive" @ask-assistant="emit('askAssistant', $event)" />
         <div v-else class="device-detail">
           <div v-if="selectedDevice" class="device-tag-options">
             <a-input
@@ -884,6 +884,8 @@ interface TagVirtualRow {
   top: number
 }
 
+import type { AiContext, AiEvidence } from '../aiApi'
+
 const props = defineProps<{
   stateScope: string
   project: ProjectConfig | null
@@ -891,11 +893,13 @@ const props = defineProps<{
   runtimeTags: ReadonlyMap<string, TagValueSnapshot>
   enabledTagKeys: ReadonlyMap<string, boolean>
   goodTagsByDevice: ReadonlyMap<string, number>
+  aiEvidence?: AiEvidence
 }>()
 
 const emit = defineEmits<{
   changed: []
   editingState: [editing: boolean]
+  askAssistant: [context: AiContext]
 }>()
 
 const { hasPermission } = usePermissions()
@@ -1509,6 +1513,27 @@ function openValueDetails(tag: TagConfig, kind: 'raw' | 'current') {
   }
   valueDetailsVisible.value = true
 }
+
+watch(() => props.aiEvidence, async evidence => {
+  if (!evidence?.deviceId) return
+  await nextTick()
+  const device = props.project?.devices.find(item => item.id === evidence.deviceId &&
+    (!evidence.channelId || item.channelId === evidence.channelId))
+  if (!device) return
+  if (filterTimer !== undefined) window.clearTimeout(filterTimer)
+  deviceFilterInput.value = deviceNameFilter.value = ''
+  const group = evidence.tagId && device.groups.find(item => (!evidence.groupId || item.id === evidence.groupId) && item.tags.some(tag => tag.id === evidence.tagId))
+  const tag = evidence.tagId && ((group ? group.tags : device.tags).find(item => item.id === evidence.tagId))
+  selectedNodeKey.value = group ? groupNodeKey(device, group) : deviceNodeKey(device)
+  expandSelectedNodePath(selectedNodeKey.value)
+  devicePane.value = evidence.kind === 'diagnostic' ? 'diagnostics' : 'tags'
+  if (tag && evidence.kind === 'tag') {
+    await nextTick()
+    if (props.aiEvidence !== evidence) return
+    tagNameFilter.value = tag.name
+    openValueDetails(tag, 'current')
+  }
+}, { immediate: true, flush: 'post' })
 
 const contextActions = computed<ContextAction[]>(() => {
   const node = contextMenu.node

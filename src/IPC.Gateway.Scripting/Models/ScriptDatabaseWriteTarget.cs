@@ -19,6 +19,28 @@ public sealed class ScriptDatabaseWriteTarget
     public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
     /// <summary>
+    /// 按名称或标识查找唯一目标。名称和标识分别指向不同目标时视为匹配不唯一。
+    /// </summary>
+    public static ScriptDatabaseWriteTarget? FindUniqueReference(
+        IEnumerable<ScriptDatabaseWriteTarget> targets, string? reference, bool allowName = true)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return null;
+
+        string normalized = reference.Trim();
+        ScriptDatabaseWriteTarget? match = null;
+        foreach (ScriptDatabaseWriteTarget target in targets)
+        {
+            bool matchesId = string.Equals(target.Id?.Trim(), normalized, StringComparison.OrdinalIgnoreCase);
+            bool matchesName = allowName && string.Equals(target.Name?.Trim(), normalized, StringComparison.OrdinalIgnoreCase);
+            if (!matchesId && !matchesName) continue;
+            if (match != null) return null;
+            match = target;
+        }
+
+        return match;
+    }
+
+    /// <summary>
     /// 创建当前数据库写入目标的深拷贝。
     /// </summary>
     public ScriptDatabaseWriteTarget Clone()

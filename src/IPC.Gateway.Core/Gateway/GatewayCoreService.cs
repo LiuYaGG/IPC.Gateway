@@ -86,7 +86,8 @@ namespace IPC.Gateway.Core.Gateway
             IModelInferenceService? modelInference = null,
             IValueTransformScriptRuntime? valueTransformScripts = null,
             GatewayMessageLanguage? messageLanguage = null,
-            IPlcWriteAttemptAuthorizer? writeAuthority = null)
+            IPlcWriteAttemptAuthorizer? writeAuthority = null,
+            IGatewayRuleAlarmObserver? ruleAlarmObserver = null)
         {
             WriteAuthority = writeAuthority;
             _syncRoot = new object();
@@ -111,7 +112,7 @@ namespace IPC.Gateway.Core.Gateway
             string dataRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(
                 Path.GetFullPath(historyDirectory, AppContext.BaseDirectory))) ?? AppContext.BaseDirectory;
             AlarmJournal = new GatewayAlarmJournal(Path.Combine(dataRoot, "Alarms", "alarms.sqlite"),
-                () => Volatile.Read(ref _historyOptions), _runtimeOptions.Database, writeAuthority as IGatewayDatabaseOwner);
+                () => Volatile.Read(ref _historyOptions), _runtimeOptions.Database, writeAuthority as IGatewayDatabaseOwner, ruleAlarmObserver);
             _alarmConsumer = new ThresholdAlarmConsumer((RuntimeEngine)Runtime, AlarmJournal, () => Volatile.Read(ref _mqttOptions), messageLanguage);
             _storageHealthThresholds = GatewayStartupTiming.Measure("读取存储健康配置", () => _configurationStore.LoadOrCreateStorageHealth(storageHealthThresholds));
             SetCurrentProject(new ProjectConfig());

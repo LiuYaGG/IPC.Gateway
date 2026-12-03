@@ -74,6 +74,12 @@ public sealed class GatewaySensitiveOperationMiddleware(RequestDelegate next)
         if(HttpMethods.IsGet(method)||HttpMethods.IsHead(method)||HttpMethods.IsOptions(method))return false;
         path=path.TrimEnd('/').ToLowerInvariant();
         return path=="/api/maintenance/updates/apply" ||
+            path=="/api/ai/plugins/download" ||
+            path=="/api/ai/mcp/install" ||
+            (path.StartsWith("/api/ai/mcp/servers/", StringComparison.Ordinal) ||
+                path.StartsWith("/api/ai/mcp/managed/", StringComparison.Ordinal)) &&
+                (HttpMethods.IsPut(method) || HttpMethods.IsDelete(method)) ||
+            path.StartsWith("/api/ai/plugins/") && path.EndsWith("/enabled") ||
             path.StartsWith("/api/maintenance/updates/rollback/") && path.EndsWith("/prepare") ||
             path.StartsWith("/api/commercial/drivers/") && path.EndsWith("/signing") ||
             path=="/api/security/driver-trust" ||

@@ -37,7 +37,8 @@ public enum ScriptTagChangeMode
 {
     Any,
     RisingEdge,
-    FallingEdge
+    FallingEdge,
+    ValueChanged
 }
 
 /// <summary>

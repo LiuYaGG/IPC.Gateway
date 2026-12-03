@@ -16,7 +16,8 @@ internal static class GatewayHistoryTrendEndpoints
                 var from = GatewayHistoryEndpoints.Timestamp(ctx, "from");
                 var to = GatewayHistoryEndpoints.Timestamp(ctx, "to");
                 var points = ReadPoints(ctx.Request.Query["points"].ToString());
-                var result = await gateway.HistoryValueQueries.QueryTrendAsync(points, from, to, ct);
+                var typeHints = gateway.GetHistoryValueTypeHints(tagIds: points.Select(p => p.TagId), ct: ct);
+                var result = await gateway.HistoryValueQueries.QueryTrendAsync(points, from, to, ct, typeHints);
                 return Results.Ok(new { success = true, data = result });
             }));
 
@@ -32,7 +33,8 @@ internal static class GatewayHistoryTrendEndpoints
                     throw new ArgumentException();
                 const int limit = 200;
                 var current = gateway.GetConfiguredHistoryOptions("tag", channel, device, groupId, search, limit, ct, numericOnly: true);
-                var archived = await gateway.HistoryValueQueries.OptionsAsync("tag", channel, device, groupId, search, limit, ct, numericOnly: true);
+                var typeHints = gateway.GetHistoryValueTypeHints(deviceId: device, ct: ct);
+                var archived = await gateway.HistoryValueQueries.OptionsAsync("tag", channel, device, groupId, search, limit, ct, numericOnly: true, typeHints: typeHints);
                 var items = current.Concat(archived).Where(item => ValidId(item.Id))
                     .DistinctBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
                     .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)

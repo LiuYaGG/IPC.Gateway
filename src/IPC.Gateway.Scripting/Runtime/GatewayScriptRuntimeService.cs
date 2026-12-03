@@ -1,7 +1,9 @@
 using IPC.Plc.Communication.Core;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using IPC.Gateway.Scripting.Abstractions;
+using IPC.Gateway.Scripting.Application;
 using IPC.Gateway.Scripting.Models;
 using IPC.Gateway.Scripting.Persistence;
 using Microsoft.Extensions.Hosting;
@@ -129,9 +131,16 @@ public sealed class GatewayScriptRuntimeService : BackgroundService, IScriptRunt
     /// <summary>
     /// 手动执行指定脚本，无论该脚本的自动触发开关是否启用。
     /// </summary>
-    public async Task<ScriptExecutionResult> ExecuteManualAsync(string scriptId, CancellationToken cancellationToken = default)
+    public Task<ScriptExecutionResult> ExecuteManualAsync(string scriptId, CancellationToken cancellationToken = default) =>
+        ExecuteManualAsync(scriptId, null, cancellationToken);
+
+    public async Task<ScriptExecutionResult> ExecuteManualAsync(string scriptId, DateTimeOffset? expectedUpdatedUtc,
+        CancellationToken cancellationToken)
     {
-        GatewayScriptDefinition script = GetScript(scriptId) ?? throw new KeyNotFoundException("未找到指定脚本。");
+        GatewayScriptDefinition? script = GetScript(scriptId);
+        if (expectedUpdatedUtc != null && script?.UpdatedUtc != expectedUpdatedUtc)
+            throw new ScriptConfigurationChangedException();
+        if (script == null) throw new KeyNotFoundException("未找到指定脚本。");
         if (script.ScriptType == GatewayScriptType.ValueTransform)
             throw new InvalidOperationException("值处理脚本需要测试输入，请使用“测试值”功能执行。");
         return await ExecuteScriptAsync(script, new ScriptTriggerContext
@@ -441,8 +450,18 @@ public sealed class GatewayScriptRuntimeService : BackgroundService, IScriptRunt
             ScriptTagChangeMode.Any => true,
             ScriptTagChangeMode.RisingEdge => trigger.IsRisingEdge(),
             ScriptTagChangeMode.FallingEdge => trigger.IsFallingEdge(),
+            ScriptTagChangeMode.ValueChanged => HasChangedValue(trigger),
             _ => false
         };
+    }
+
+    private static bool HasChangedValue(ScriptTriggerContext trigger)
+    {
+        return trigger.PreviousValue is { } previous && trigger.CurrentValue is { } current &&
+               previous.Timestamp != default && current.Timestamp != default &&
+               string.Equals(previous.Quality, "Good", StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(current.Quality, "Good", StringComparison.OrdinalIgnoreCase) &&
+               !StructuralComparisons.StructuralEqualityComparer.Equals(previous.Value, current.Value);
     }
 
     /// <summary>

@@ -64,9 +64,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue'
 import { exportHistoryPage, HttpRequestError, queryHistoryRecords, type HistoryOptionLevel, type HistoryRecord,
-  type HistoryRecordFilters, type HistoryRecordOption, type HistoryRecordsPage, type HistoryRecordsQuery } from '../../api'
+  type HistoryRecordFilters, type HistoryRecordOption, type HistoryRecordsPage, type HistoryRecordsQuery, type ProjectConfig } from '../../api'
+import type { AiEvidence } from '../../aiApi'
 import { locale, tx } from '../../i18n'
 import { PERMISSIONS, usePermissions } from '../../utils/permissions'
 import { qualityText, tagQualityValues } from '../../utils/display'
@@ -76,7 +77,7 @@ import HistoryPointSelect from './HistoryPointSelect.vue'
 import { historyQueryError } from './historyQueryError'
 import { localExportFileName, saveExcelAs } from '../../utils/excelSave'
 
-const props = defineProps<{ enabled?: boolean; active: boolean }>()
+const props = defineProps<{ enabled?: boolean; active: boolean; project?: ProjectConfig | null; aiEvidence?: AiEvidence }>()
 const { hasPermission } = usePermissions()
 const canExport = computed(() => hasPermission(PERMISSIONS.historyView) && hasPermission(PERMISSIONS.historyExport))
 const fields: { level: HistoryOptionLevel; label: string; parent?: HistoryOptionLevel }[] = [
@@ -195,6 +196,27 @@ async function load(page: number, size: number, snapshot?: string) {
   }
 }
 function submit() { void load(1, pageSize.value) }
+watch(() => props.aiEvidence, async evidence => {
+  if (!evidence?.tagId || !evidence.timestamp) return
+  const timestamp = Date.parse(evidence.timestamp)
+  const device = props.project?.devices.find(item => item.id === evidence.deviceId && (!evidence.channelId || item.channelId === evidence.channelId))
+  if (!Number.isFinite(timestamp) || !evidence.deviceId) return
+  const channelId = device?.channelId || evidence.channelId
+  const channel = props.project?.channels.find(item => item.id === channelId)
+  const group = device?.groups.find(item => (!evidence.groupId || item.id === evidence.groupId) && item.tags.some(tag => tag.id === evidence.tagId))
+  const groupId = group?.id || evidence.groupId
+  const tag = (group?.tags ?? device?.tags)?.find(item => item.id === evidence.tagId)
+  selected.channel = channelId ? { id: channelId, name: channel?.name ?? channelId } : undefined
+  selected.device = { id: evidence.deviceId, name: device?.name ?? evidence.deviceId }
+  selected.group = groupId ? { id: groupId, name: group?.name ?? groupId } : undefined
+  selected.tag = { id: evidence.tagId, name: tag?.name ?? evidence.title, path: evidence.path }
+  quality.value = undefined
+  range.value = [localInputTime(new Date(timestamp - 1000)), localInputTime(new Date(timestamp + 2000))]
+  await nextTick()
+  if (props.aiEvidence !== evidence || !props.active) return
+  await load(1, pageSize.value)
+  if (props.aiEvidence === evidence && props.active) detail.value = result.value?.items.find(row => Date.parse(row.timestamp) === timestamp)
+}, { immediate: true, flush: 'post' })
 function changePage(page: number, size: number) {
   if (result.value) void load(page, size, result.value.snapshot)
 }

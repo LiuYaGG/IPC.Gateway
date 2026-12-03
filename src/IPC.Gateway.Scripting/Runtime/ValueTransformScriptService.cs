@@ -3,6 +3,7 @@ using System.Globalization;
 using IPC.Gateway.Core.Gateway;
 using IPC.Gateway.Scripting.Abstractions;
 using IPC.Gateway.Scripting.Models;
+using IPC.Plc.Communication.Core;
 
 namespace IPC.Gateway.Scripting.Runtime;
 
@@ -282,6 +283,7 @@ public sealed partial class ValueTransformScriptService : IValueTransformScriptR
             null => string.Empty,
             DateTime dateTime => dateTime.ToString("O", CultureInfo.InvariantCulture),
             DateTimeOffset dateTimeOffset => dateTimeOffset.ToString("O", CultureInfo.InvariantCulture),
+            Array array => PlcValueFormatter.Format(array),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString() ?? string.Empty
         };

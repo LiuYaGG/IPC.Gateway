@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../IPC.Gateway.WebHost/GatewayAiFileRenderer.cs" Link="GatewayAiFileRenderer.cs" />
+    <Compile Include="../IPC.Gateway.WebHost/GatewayAiFileRenderer.Workbook.cs" Link="GatewayAiFileRenderer.Workbook.cs" />
+    <Compile Include="../IPC.Gateway.WebHost/GatewayAiFileRenderer.ExcelCharts.cs" Link="GatewayAiFileRenderer.ExcelCharts.cs" />
+  </ItemGroup>
+
+  <Target Name="GetGatewayExcelPluginBundlePaths">
+    <PropertyGroup>
+      <ExcelPluginStage>$(IntermediateOutputPath)gateway-plugin-stage</ExcelPluginStage>
+      <ExcelPluginZip>$(IntermediateOutputPath)ipc-xlsx-$(RuntimeIdentifier).zip</ExcelPluginZip>
+      <ExcelPluginExecutable>$(AssemblyName)</ExcelPluginExecutable>
+      <ExcelPluginExecutable Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(AssemblyName).exe</ExcelPluginExecutable>
+    </PropertyGroup>
+    <ItemGroup>
+      <ExcelPluginFiles Include="$(TargetPath);$(TargetDir)$(ExcelPluginExecutable);$(TargetDir)$(AssemblyName).deps.json;$(TargetDir)$(AssemblyName).runtimeconfig.json" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="PackGatewayExcelPlugin" DependsOnTargets="Build;GetGatewayExcelPluginBundlePaths"
+          Inputs="@(ExcelPluginFiles);$(MSBuildProjectFullPath)"
+          Outputs="$(ExcelPluginZip);$(ExcelPluginZip).sha256"
+          Returns="@(_GatewayExcelPluginBundle)">
+    <MakeDir Directories="$(ExcelPluginStage)" />
+    <Copy SourceFiles="@(ExcelPluginFiles)" DestinationFolder="$(ExcelPluginStage)" SkipUnchangedFiles="true" />
+    <WriteLinesToFile File="$(ExcelPluginStage)/plugin.json" Overwrite="true" Encoding="UTF-8" WriteOnlyWhenDifferent="true"
+                      Lines='{ "apiVersion": 1, "id": "ipc-xlsx", "name": "IPC Excel", "version": "$(Version)", "format": "xlsx", "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "executable": "$(ExcelPluginExecutable)", "runtime": "$(RuntimeIdentifier)", "toolCalling": "either" }' />
+    <ZipDirectory SourceDirectory="$(ExcelPluginStage)" DestinationFile="$(ExcelPluginZip)" Overwrite="true" />
+    <GetFileHash Files="$(ExcelPluginZip)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="ExcelPluginHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(ExcelPluginZip).sha256" Lines="$(ExcelPluginHash)" Overwrite="true" />
+    <ItemGroup>
+      <_GatewayExcelPluginBundle Include="$(ExcelPluginZip);$(ExcelPluginZip).sha256" />
+      <FileWrites Include="@(_GatewayExcelPluginBundle)" />
+    </ItemGroup>
+  </Target>
+</Project>

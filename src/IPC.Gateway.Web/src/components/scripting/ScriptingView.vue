@@ -19,7 +19,9 @@
           :tag-options="tagOptions"
           :can-edit="canEdit"
           :can-execute="canExecute"
+          :assistant-draft="assistantDraft"
           @changed="load"
+          @assistant-draft-opened="emit('assistant-draft-opened')"
         />
       </a-tab-pane>
       <a-tab-pane :tab="tx('数据库连接')" key="connections">
@@ -48,10 +50,10 @@
 import { formatMessage } from '../../i18n'
 import { notify } from '../../utils/ui'
 import { tx } from '../../i18n'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import type { ProjectConfig } from '../../api'
-import { loadScriptOverview, type ScriptCenterOverview } from '../../scriptingApi'
+import { loadScriptOverview, type GatewayScriptDefinition, type ScriptCenterOverview } from '../../scriptingApi'
 import { PERMISSIONS, usePermissions } from '../../utils/permissions'
 import ScriptConnectionsPanel from './ScriptConnectionsPanel.vue'
 import ScriptDefinitionsPanel from './ScriptDefinitionsPanel.vue'
@@ -59,9 +61,11 @@ import ScriptRuntimePanel from './ScriptRuntimePanel.vue'
 import ScriptTargetsPanel from './ScriptTargetsPanel.vue'
 import type { ScriptTagOption } from './scriptingModel'
 
-const props = defineProps<{ project: ProjectConfig | null }>()
+const props = defineProps<{ project: ProjectConfig | null; assistantDraft?: GatewayScriptDefinition; assistantRevision?: number }>()
+const emit = defineEmits<{ 'assistant-draft-opened': [] }>()
 const { hasPermission } = usePermissions()
 const activeTab = ref('scripts')
+watch(() => props.assistantDraft, draft => { if (draft) activeTab.value = 'scripts' }, { immediate: true })
 const loading = ref(false)
 const overview = ref<ScriptCenterOverview>({
   connections: [],
@@ -115,6 +119,7 @@ function normalizeAccessMode(value: string | null | undefined) {
 }
 
 onMounted(load)
+watch(() => props.assistantRevision, load)
 
 async function load() {
   loading.value = true

@@ -20,6 +20,9 @@ RUN dotnet publish src/IPC.Gateway.WebHost/IPC.Gateway.WebHost.csproj -c Release
 RUN mkdir -p /app/publish/Drivers && cp -a /app/plugins/Drivers/. /app/publish/Drivers/
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libfontconfig1 fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV ASPNETCORE_ENVIRONMENT=Production
 ENV DOTNET_ENVIRONMENT=Production
