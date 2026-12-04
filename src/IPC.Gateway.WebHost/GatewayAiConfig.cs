@@ -175,6 +175,7 @@ internal sealed class GatewayAiConfig(GatewaySharedArtifactRepository repository
                                       p.Value is null || p.Value.Length > 250 || p.Value.Any(char.IsControl)))
             throw Invalid("模型连接配置无效，请检查名称、模型、超时和专用连接参数。");
         Uri endpoint = GatewayAiTransport.ParseEndpoint(provider.Endpoint, provider.Scope);
+        Uri? proxy = GatewayAiTransport.ParseProxy(provider.ProxyUrl, endpoint, provider.Scope);
         if (provider.Options.TryGetValue("thinkingProfile", out var thinking) &&
             !IPC.Gateway.Ai.AiThinking.IsCompatibleProfile(thinking, provider.Protocol))
             throw Invalid("深度思考参数与所选调用协议不兼容。");
@@ -184,6 +185,7 @@ internal sealed class GatewayAiConfig(GatewaySharedArtifactRepository repository
         return provider with
         {
             Name = provider.Name.Trim(), Model = provider.Model.Trim(), Endpoint = endpoint.AbsoluteUri.TrimEnd('/'),
+            ProxyUrl = proxy?.GetLeftPart(UriPartial.Authority),
             Secret = provider.AuthType == "none" ? null : provider.Secret?.Trim()
         };
     }

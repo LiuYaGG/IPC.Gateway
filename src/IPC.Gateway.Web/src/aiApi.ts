@@ -96,6 +96,7 @@ export interface AiProvider extends AiModel {
   presetId: string
   protocol: string
   endpoint: string
+  proxyUrl?: string
   authType: string
   enabled: boolean
   timeoutSeconds: number

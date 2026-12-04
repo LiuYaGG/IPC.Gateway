@@ -1,10 +1,16 @@
 using System.Net;
 using System.Net.Sockets;
+using IPC.Gateway.Ai;
 
 namespace IPC.Gateway.WebHost;
 
 internal static class GatewayAiTransport
 {
+    private static readonly HashSet<string> KnownCloudHosts = AiProviders.Presets
+        .Where(preset => preset.Scope == "cloud" && preset.Endpoint.Length > 0)
+        .Select(preset => new Uri(preset.Endpoint).IdnHost)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     public static Uri ParseEndpoint(string? value, string scope)
     {
         if (value is null || value.Length > 512 || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? endpoint) ||
@@ -21,18 +27,41 @@ internal static class GatewayAiTransport
     public static bool IsBedrockHost(string host) => host.StartsWith("bedrock-runtime.", StringComparison.OrdinalIgnoreCase) &&
         (host.EndsWith(".amazonaws.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".amazonaws.com.cn", StringComparison.OrdinalIgnoreCase));
 
+    public static Uri? ParseProxy(string? value, Uri endpoint, string scope)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        // The proxy resolves the target. Restrict tunneled requests to known cloud hosts to retain the network boundary.
+        if (scope != "cloud" || endpoint.Scheme != "https" || endpoint.Port != 443 ||
+            !(KnownCloudHosts.Contains(endpoint.IdnHost) || IsVertexHost(endpoint.IdnHost) ||
+              IsBedrockHost(endpoint.IdnHost) || endpoint.IdnHost.EndsWith(".openai.azure.com", StringComparison.OrdinalIgnoreCase)))
+            throw GatewayAiConfig.Invalid("出站代理仅适用于已支持的官方云端模型地址。");
+
+        if (value.Length > 512 || value.Any(char.IsControl) || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https") || uri.HostNameType == UriHostNameType.Unknown ||
+            uri.Port <= 0 || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            IPAddress.TryParse(uri.IdnHost, out var address) && !AllowsProxyAddress(address))
+            throw GatewayAiConfig.Invalid("请填写不带凭据、路径或参数的 HTTP 或 HTTPS 代理地址。");
+
+        return uri;
+    }
+
     public static HttpClient Create(AiProviderSetting provider)
     {
         Uri endpoint = ParseEndpoint(provider.Endpoint, provider.Scope);
+        Uri? proxy = ParseProxy(provider.ProxyUrl, endpoint, provider.Scope);
         bool oauth = provider.Scope == "cloud" && provider.Protocol == "vertex-gemini" && provider.AuthType == "google-oauth";
         var sockets = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
-            UseProxy = false,
+            UseProxy = proxy is not null,
+            Proxy = proxy is null ? null : new WebProxy(proxy),
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             ConnectTimeout = TimeSpan.FromSeconds(8),
-            ConnectCallback = (context, token) => ConnectAsync(context.DnsEndPoint, provider.Scope, token)
+            ConnectCallback = proxy is null
+                ? (context, token) => ConnectAsync(context.DnsEndPoint, address => AllowsAddress(address, provider.Scope), token)
+                : (context, token) => ConnectProxyAsync(context.DnsEndPoint, proxy, token)
         };
         return new HttpClient(new DestinationGuard(endpoint, oauth, sockets))
         {
@@ -56,14 +85,23 @@ internal static class GatewayAiTransport
         }
     }
 
-    private static async ValueTask<Stream> ConnectAsync(DnsEndPoint endpoint, string scope, CancellationToken token)
+    private static ValueTask<Stream> ConnectProxyAsync(DnsEndPoint destination, Uri proxy, CancellationToken token)
+    {
+        if (destination.Port != proxy.Port || !destination.Host.Equals(proxy.IdnHost, StringComparison.OrdinalIgnoreCase))
+            throw new HttpRequestException("Connection is outside the configured proxy.");
+        return ConnectAsync(destination, AllowsProxyAddress, token);
+    }
+
+    private static bool AllowsProxyAddress(IPAddress address) => AllowsAddress(address, "local") || AllowsAddress(address, "cloud");
+
+    private static async ValueTask<Stream> ConnectAsync(DnsEndPoint endpoint, Func<IPAddress, bool> allowsAddress, CancellationToken token)
     {
         var addresses = IPAddress.TryParse(endpoint.Host, out var literal) ? [literal] :
             await Dns.GetHostAddressesAsync(endpoint.Host, token).ConfigureAwait(false);
         bool allowed = false;
         foreach (var address in addresses)
         {
-            if (!AllowsAddress(address, scope)) continue;
+            if (!allowsAddress(address)) continue;
             allowed = true;
             var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using IPC.Gateway.Ai;
 
 namespace IPC.Gateway.WebHost;
@@ -24,6 +25,8 @@ internal sealed record AiProviderSetting
     public string PresetId { get; init; } = "custom";
     public string Protocol { get; init; } = "openai-chat";
     public string Endpoint { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProxyUrl { get; init; }
     public string Model { get; init; } = "";
     public string Scope { get; init; } = "local";
     public string AuthType { get; init; } = "none";

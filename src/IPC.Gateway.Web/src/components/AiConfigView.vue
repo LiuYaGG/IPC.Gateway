@@ -101,6 +101,11 @@
           <a-form-item :label="tx('认证方式')"><a-select v-model:value="editor.authType" :options="authOptions" /></a-form-item>
           <a-form-item :label="tx('超时（秒）')"><a-input-number v-model:value="editor.timeoutSeconds" :min="2" :max="300" :precision="0" /></a-form-item>
         </div>
+        <a-form-item v-if="editor.scope === 'cloud'" :label="tx('出站代理地址')"
+          :extra="tx('填写网关主机可访问的 HTTP 或 HTTPS 代理地址。留空时直连。')">
+          <a-input v-model:value="editor.proxyUrl" :aria-label="tx('出站代理地址')" placeholder="http://127.0.0.1:7897"
+            inputmode="url" autocomplete="off" spellcheck="false" :maxlength="512" allow-clear />
+        </a-form-item>
         <div class="ai-provider-options">
           <a-form-item :label="tx('凭据')" :extra="tx(editor.hasSecret ? '已保存凭据，留空以保留。' : '凭据可以是密钥或供应商要求的 JSON。')">
             <a-textarea v-if="multilineSecret" v-model:value="editor.secret" autocomplete="off" spellcheck="false" :auto-size="{ minRows: 2, maxRows: 5 }" :maxlength="24000" :disabled="editor.clearSecret" />
@@ -184,6 +189,9 @@ const testResult = ref<Awaited<ReturnType<typeof testAiProvider>>>()
 const pageRequest = new AbortController()
 let testRequest: AbortController | undefined
 watch([editor, optionsText, thinkingProfile], () => { testResult.value = undefined }, { deep: true })
+watch(() => editor.value.scope, scope => {
+  if (scope === 'local') editor.value.proxyUrl = undefined
+})
 
 const capabilityLabels: Record<Exclude<keyof AiCapabilities, 'thinking'>, string> = {
   stream: '流式输出', tools: '工具调用', json: '结构化 JSON', vision: '视觉'
@@ -303,6 +311,7 @@ function editProvider(provider?: AiProvider) {
 
 function choosePreset(id: string) {
   editor.value.presetId = id
+  editor.value.proxyUrl = undefined
   const preset = presets.value.find(item => item.id === id)
   if (!preset) return
   Object.assign(editor.value, {
@@ -321,6 +330,16 @@ function editorPayload(): AiProvider {
   if (!provider.name || !provider.endpoint || !provider.model || !Number.isInteger(provider.timeoutSeconds) || provider.timeoutSeconds < 2 || provider.timeoutSeconds > 300) {
     throw new Error('请填写名称、服务地址、模型标识和有效超时。')
   }
+  const proxyUrl = provider.scope === 'cloud' ? provider.proxyUrl?.trim() : undefined
+  if (proxyUrl) {
+    let proxy: URL | undefined
+    try { proxy = new URL(proxyUrl) } catch { /* Report invalid addresses below. */ }
+    if (!proxy || !/^https?:\/\//i.test(proxyUrl) || proxy.username || proxy.password || proxy.port === '0' ||
+        proxy.pathname !== '/' || proxy.search || proxy.hash) {
+      throw new Error('请填写不带凭据、路径或参数的 HTTP 或 HTTPS 代理地址。')
+    }
+    provider.proxyUrl = proxyUrl
+  } else delete provider.proxyUrl
   try {
     const options: unknown = JSON.parse(optionsText.value || '{}')
     if (!options || typeof options !== 'object' || Array.isArray(options) || Object.values(options).some(value => typeof value !== 'string')) throw new Error()
