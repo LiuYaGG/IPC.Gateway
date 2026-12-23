@@ -149,12 +149,13 @@ namespace IPC.Plc.Communication.CanOpen
             if (start < 0 || start > 8 || data.Length > 8 - start)
                 throw new ArgumentOutOfRangeException(nameof(elementCount), "RPDO 数据不能超过 8 字节。");
             EnsureConnected();
-            _channelLease.WriteRpdo(service.PdoNumber, service.NodeId, start, null, data, false);
+            _channelLease.WriteRpdo(service.PdoNumber, service.NodeId, start * 8, data.Length * 8, data);
         }
 
         public void Write(string address, PlcDataType dataType, string valueText, int elementOffset)
         {
             if (dataType == PlcDataType.String) throw new ArgumentException("字符串写入必须提供标签配置的长度。");
+            if (elementOffset < 0) throw new ArgumentOutOfRangeException(nameof(elementOffset));
             EnsureConnected();
             CanOpenServiceAddress service = CanOpenServiceAddress.Parse(address, _driverOptions.DefaultNodeId);
             if (service.Kind == CanOpenServiceKind.Sdo)
@@ -165,20 +166,11 @@ namespace IPC.Plc.Communication.CanOpen
             }
             if (service.Kind == CanOpenServiceKind.Rpdo)
             {
-                bool bitValue = ParseBoolean(valueText);
-                byte[] data = service.BitOffset.HasValue ? Array.Empty<byte>() : CanOpenDataCodec.Encode(dataType, valueText);
-                int bitIndex = service.BitOffset.GetValueOrDefault() + (service.BitOffset.HasValue ? elementOffset : 0);
-                int targetByteOffset = service.BitOffset.HasValue
-                    ? checked(service.ByteOffset + bitIndex / 8)
-                    : checked(service.ByteOffset + elementOffset * CanOpenDataCodec.GetScalarByteCount(dataType));
-                int? targetBitOffset = service.BitOffset.HasValue ? bitIndex % 8 : null;
-                _channelLease.WriteRpdo(
-                    service.PdoNumber,
-                    service.NodeId,
-                    targetByteOffset,
-                    targetBitOffset,
-                    data,
-                    bitValue);
+                byte[] data = CanOpenDataCodec.EncodeRpdo(dataType, valueText, service.BitOffset.HasValue, out int width);
+                int start = service.BitOffset.HasValue
+                    ? checked(service.ByteOffset * 8 + service.BitOffset.Value + elementOffset)
+                    : checked((service.ByteOffset + elementOffset * CanOpenDataCodec.GetScalarByteCount(dataType)) * 8);
+                _channelLease.WriteRpdo(service.PdoNumber, service.NodeId, start, width, data);
                 return;
             }
             if (service.Kind == CanOpenServiceKind.Nmt)
@@ -243,7 +235,7 @@ namespace IPC.Plc.Communication.CanOpen
                 bool[] values = new bool[count];
                 for (int i = 0; i < count; i++)
                 {
-                    int bit = address.BitOffset.Value + elementOffset + i;
+                    int bit = checked(address.BitOffset.Value + elementOffset + i);
                     int byteIndex = address.ByteOffset + bit / 8;
                     EnsurePdoRange(data, byteIndex, 1);
                     values[i] = (data[byteIndex] & (1 << (bit % 8))) != 0;
@@ -307,14 +299,6 @@ namespace IPC.Plc.Communication.CanOpen
                 "resetcommunication" or "reset-communication" => 0x82,
                 _ => throw new FormatException("NMT 命令应为 Start、Stop、PreOperational、ResetNode 或 ResetCommunication。")
             };
-        }
-
-        private static bool ParseBoolean(string value)
-        {
-            string text = (value ?? string.Empty).Trim();
-            return text.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-                   text.Equals("on", StringComparison.OrdinalIgnoreCase) ||
-                   text == "1";
         }
 
         private static void EnsurePdoRange(byte[] data, int offset, int count)

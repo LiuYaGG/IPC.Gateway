@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -116,11 +117,11 @@ namespace IPC.Plc.Communication.Mqtt
             string key = IsSparkplugMode() ? parsed.CacheKey : parsed.Topic;
             if (!_values.TryGetValue(key, out CachedValue cached))
                 throw new MqttTagException("MQTT 主题尚未收到值：" + key + "。");
-            if (_options.MaxValueAgeSeconds > 0 && DateTime.UtcNow - cached.TimestampUtc > TimeSpan.FromSeconds(_options.MaxValueAgeSeconds))
+            if (_options.MaxValueAgeSeconds > 0 && Environment.TickCount64 - cached.ReceivedAtMs >= _options.MaxValueAgeSeconds * 1000L)
                 throw new MqttTagException("MQTT 主题值已过期：" + key + "。");
 
             object value = IsSparkplugMode()
-                ? MqttPayloadCodec.ConvertMetricValue(cached.Value, dataType)
+                ? MqttPayloadCodec.ConvertMetricValue(cached.Value, dataType, elementCount, elementOffset)
                 : MqttPayloadCodec.DecodeText(
                     Convert.ToString(cached.Value, CultureInfo.InvariantCulture) ?? string.Empty,
                     parsed.Selector,
@@ -128,7 +129,7 @@ namespace IPC.Plc.Communication.Mqtt
                     elementCount,
                     elementOffset,
                     IsJsonMode());
-            return new PlcReadResult(0, dataType.ToString(), value);
+            return new PlcReadResult(0, dataType.ToString(), value) { SourceTimestampUtc = cached.TimestampUtc };
         }
 
         public ValueTask<PlcReadResult> ReadAsync(string address, PlcDataType dataType, int elementCount, int elementOffset, CancellationToken cancellationToken)
@@ -174,20 +175,7 @@ namespace IPC.Plc.Communication.Mqtt
             if (elementOffset != 0)
                 throw new NotSupportedException("MQTT 写入不使用元素偏移，请直接设置目标主题。");
             MqttTagAddress parsed = MqttTagAddress.Parse(address);
-            byte[] payload;
-            if (IsSparkplugMode())
-            {
-                if (string.IsNullOrWhiteSpace(parsed.Selector))
-                    throw new FormatException("Sparkplug B 写入地址必须为 topic|metricName。");
-                SparkplugPayload sparkplug = new SparkplugPayload();
-                sparkplug.Metrics.Add(SparkplugMetric.FromText(parsed.Selector, dataType.ToString(), valueText));
-                payload = SparkplugPayloadEncoder.Encode(sparkplug);
-            }
-            else
-            {
-                payload = System.Text.Encoding.UTF8.GetBytes(valueText ?? string.Empty);
-            }
-
+            byte[] payload = EncodePublish(parsed, dataType, valueText);
             int timeout = Math.Max(1500, _connection.TimeoutMilliseconds);
             var pending = new PendingWrite(parsed.Topic, payload, Environment.TickCount64 + timeout, cancellationToken);
             LinkedListNode<PendingWrite> entry;
@@ -212,6 +200,52 @@ namespace IPC.Plc.Communication.Mqtt
                 throw;
             }
             if (!result.Success) throw new PlcCommunicationException(result.ErrorMessage);
+        }
+
+        private byte[] EncodePublish(MqttTagAddress parsed, PlcDataType dataType, string text)
+        {
+            if (IsSparkplugMode())
+            {
+                if (string.IsNullOrWhiteSpace(parsed.Selector))
+                    throw new FormatException("Sparkplug B 写入地址必须为 topic|metricName。");
+                var type = dataType switch
+                {
+                    PlcDataType.Bool => SparkplugDataType.Boolean,
+                    PlcDataType.BoolArray => SparkplugDataType.BooleanArray,
+                    PlcDataType.Byte => SparkplugDataType.UInt8,
+                    PlcDataType.ByteArray => SparkplugDataType.Bytes,
+                    _ when Enum.TryParse<SparkplugDataType>(dataType.ToString(), out var mapped) => mapped,
+                    _ => throw new NotSupportedException("Sparkplug B 不支持该类型。")
+                };
+                var sparkplug = new SparkplugPayload();
+                sparkplug.Metrics.Add(new SparkplugMetric
+                {
+                    Name = parsed.Selector,
+                    DataType = type,
+                    Value = MqttPayloadCodec.ParseWriteValue(text, dataType)
+                });
+                return SparkplugPayloadEncoder.Encode(sparkplug);
+            }
+
+            // MQTT cannot atomically patch a property of an existing JSON message.
+            if (parsed.Selector.Length > 0 && (!IsJsonMode() || parsed.Selector != "$"))
+                throw new PlcTagException("MQTT 字段选择器仅支持读取。写入请使用独立的命令主题或完整 JSON 消息。");
+            if (!IsJsonMode()) return System.Text.Encoding.UTF8.GetBytes(text ?? string.Empty);
+            if (dataType == PlcDataType.String)
+            {
+                // Preserve an explicitly supplied JSON document, otherwise publish a JSON string.
+                try
+                {
+                    using var document = JsonDocument.Parse(text ?? string.Empty);
+                    return System.Text.Encoding.UTF8.GetBytes(document.RootElement.GetRawText());
+                }
+                catch (JsonException) { return JsonSerializer.SerializeToUtf8Bytes(text ?? string.Empty); }
+            }
+            object value = MqttPayloadCodec.ParseWriteValue(text, dataType);
+            // Avoid Base64 for byte[] without reinterpreting signed Int8Array values.
+            if (dataType is PlcDataType.ByteArray or PlcDataType.UInt8Array)
+                return JsonSerializer.SerializeToUtf8Bytes(((byte[])value).Select(b => (int)b).ToArray());
+            return JsonSerializer.SerializeToUtf8Bytes(value);
         }
 
         public void Dispose()
@@ -367,7 +401,7 @@ namespace IPC.Plc.Communication.Mqtt
         }
 
         private static bool IsTagError(Exception exception)
-            => exception is MqttTagException || exception is FormatException || exception is OverflowException || exception is NotSupportedException || exception is JsonException;
+            => exception is MqttTagException || exception is InvalidCastException || exception is FormatException || exception is OverflowException || exception is NotSupportedException || exception is JsonException;
 
         private void EnsureConnected()
         {
@@ -380,6 +414,7 @@ namespace IPC.Plc.Communication.Mqtt
             public CachedValue(object value, DateTime timestampUtc) { Value = value; TimestampUtc = timestampUtc; }
             public object Value { get; }
             public DateTime TimestampUtc { get; }
+            public long ReceivedAtMs { get; } = Environment.TickCount64;
         }
 
         private sealed record PendingWrite(string Topic, byte[] Payload, long Deadline, CancellationToken Token)

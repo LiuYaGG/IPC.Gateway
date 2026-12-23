@@ -22,6 +22,28 @@ namespace IPC.Plc.Communication.Metering
         public void MarkTransportFailure() => _channel?.MarkTransportFailure();
         public byte NextSequence() => GetChannel().NextSequence();
 
+        // Cancelling a pending read may close a shared stream on CLR 4 or mark the socket
+        // disconnected on .NET 8. Wait for readability while holding the sole reader lease.
+        public async ValueTask ReadExactAsync(byte[] buffer, int offset, int count, CancellationToken token)
+        {
+            var channel = GetChannel();
+            Socket socket = channel.Client.Client;
+            while (count > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!socket.Poll(0, SelectMode.SelectRead))
+                {
+                    await Task.Delay(5, token).ConfigureAwait(false);
+                    continue;
+                }
+                int read = await channel.Stream.ReadAsync(buffer, offset, count, CancellationToken.None).ConfigureAwait(false);
+                if (read == 0)
+                    throw new System.IO.IOException("Meter TCP connection was closed.");
+                offset += read;
+                count -= read;
+            }
+        }
+
         public IDisposable Enter()
         {
             SharedTransparentTcpChannel channel = GetChannel();

@@ -22,7 +22,7 @@ namespace IPC.Plc.Communication.Metering
 
             PlcBatchReadResult[] ordered = new PlcBatchReadResult[requests.Count];
             Dictionary<string, RawReadState> rawReads = new Dictionary<string, RawReadState>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> countedTimeoutKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> timedOutMeters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int consecutiveMeterTimeouts = 0;
 
             for (int i = 0; i < requests.Count; i++)
@@ -32,8 +32,21 @@ namespace IPC.Plc.Communication.Metering
                 {
                     TAddress address = context.ParseAddress(request.Address);
                     string key = context.GetAddressKey(address);
-                    RawReadState state = GetOrReadRawData(rawReads, key, address, context);
-                    PlcReadFailureScope scope = GetMeterFailureScope(state, context.GetMeterKey(address), countedTimeoutKeys, ref consecutiveMeterTimeouts);
+                    string meter = context.GetMeterKey(address);
+                    PlcReadFailureScope scope;
+                    if (rawReads.TryGetValue(key, out RawReadState? state))
+                        scope = state.FailureScope;
+                    else
+                    {
+                        if (timedOutMeters.Contains(meter))
+                        {
+                            ordered[i] = PlcBatchReadResult.FromDeferred(request, "Meter timed out on an earlier data ID.");
+                            continue;
+                        }
+                        state = ReadRawData(address, context);
+                        rawReads[key] = state;
+                        scope = GetMeterFailureScope(state, meter, timedOutMeters, ref consecutiveMeterTimeouts);
+                    }
                     ordered[i] = BuildResult(request, address, state, context, scope);
                     if (PlcBatchReadResult.IsConnectionFailureScope(scope))
                     {
@@ -68,7 +81,7 @@ namespace IPC.Plc.Communication.Metering
 
             PlcBatchReadResult[] ordered = new PlcBatchReadResult[requests.Count];
             Dictionary<string, RawReadState> rawReads = new Dictionary<string, RawReadState>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> countedTimeoutKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> timedOutMeters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int consecutiveMeterTimeouts = 0;
 
             for (int i = 0; i < requests.Count; i++)
@@ -83,14 +96,33 @@ namespace IPC.Plc.Communication.Metering
                 {
                     TAddress address = context.ParseAddress(request.Address);
                     string key = context.GetAddressKey(address);
-                    RawReadState state = await GetOrReadRawDataAsync(rawReads, key, address, context, cancellationToken).ConfigureAwait(false);
-                    PlcReadFailureScope scope = GetMeterFailureScope(state, context.GetMeterKey(address), countedTimeoutKeys, ref consecutiveMeterTimeouts);
+                    string meter = context.GetMeterKey(address);
+                    PlcReadFailureScope scope;
+                    if (rawReads.TryGetValue(key, out RawReadState? state))
+                        scope = state.FailureScope;
+                    else
+                    {
+                        if (timedOutMeters.Contains(meter))
+                        {
+                            ordered[i] = PlcBatchReadResult.FromDeferred(request, "Meter timed out on an earlier data ID.");
+                            continue;
+                        }
+                        state = await ReadRawDataAsync(address, context, cancellationToken).ConfigureAwait(false);
+                        rawReads[key] = state;
+                        scope = GetMeterFailureScope(state, meter, timedOutMeters, ref consecutiveMeterTimeouts);
+                    }
                     ordered[i] = BuildResult(request, address, state, context, scope);
                     if (PlcBatchReadResult.IsConnectionFailureScope(scope))
                     {
                         PlcBatchReadResult.DeferPending(requests, ordered, state.ErrorMessage);
                         break;
                     }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Parent poll budget or shutdown, distinct from a per-meter timeout.
+                    PlcBatchReadResult.DeferPending(requests, ordered, "Meter scan cancelled.");
+                    break;
                 }
                 catch (Exception ex)
                 {
@@ -106,51 +138,37 @@ namespace IPC.Plc.Communication.Metering
             return output;
         }
 
-        private static RawReadState GetOrReadRawData<TAddress>(
-            Dictionary<string, RawReadState> rawReads,
-            string key,
+        private static RawReadState ReadRawData<TAddress>(
             TAddress address,
             MeterBatchReadContext<TAddress> context)
         {
-            if (rawReads.TryGetValue(key, out RawReadState? existing))
-                return existing;
-
-            RawReadState state;
             try
             {
-                state = RawReadState.FromSuccess(context.ReadRawData(address));
+                return RawReadState.FromSuccess(context.ReadRawData(address));
             }
             catch (Exception ex)
             {
-                state = RawReadState.FromFailure(ex);
+                return RawReadState.FromFailure(ex);
             }
-
-            rawReads[key] = state;
-            return state;
         }
 
-        private static async ValueTask<RawReadState> GetOrReadRawDataAsync<TAddress>(
-            Dictionary<string, RawReadState> rawReads,
-            string key,
+        private static async ValueTask<RawReadState> ReadRawDataAsync<TAddress>(
             TAddress address,
             MeterAsyncBatchReadContext<TAddress> context,
             CancellationToken cancellationToken)
         {
-            if (rawReads.TryGetValue(key, out RawReadState? existing))
-                return existing;
-
-            RawReadState state;
             try
             {
-                state = RawReadState.FromSuccess(await context.ReadRawDataAsync(address, cancellationToken).ConfigureAwait(false));
+                return RawReadState.FromSuccess(await context.ReadRawDataAsync(address, cancellationToken).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                state = RawReadState.FromFailure(ex);
+                return RawReadState.FromFailure(ex);
             }
-
-            rawReads[key] = state;
-            return state;
         }
 
         private static PlcBatchReadResult BuildResult<TAddress>(
@@ -213,13 +231,14 @@ namespace IPC.Plc.Communication.Metering
         private static PlcReadFailureScope GetMeterFailureScope(
             RawReadState state,
             string key,
-            HashSet<string> countedTimeoutKeys,
+            HashSet<string> timedOutMeters,
             ref int consecutiveMeterTimeouts)
         {
+            // A live meter resets the channel failure streak. A silent meter still
+            // gets only one timeout per scan, even when requests are interleaved.
             if (state.Success)
             {
                 consecutiveMeterTimeouts = 0;
-                countedTimeoutKeys.Clear();
                 return PlcReadFailureScope.None;
             }
 
@@ -228,7 +247,7 @@ namespace IPC.Plc.Communication.Metering
 
             // A silent meter is isolated first. Three distinct silent meter addresses in a row
             // indicate that the transparent gateway/channel itself is probably unavailable.
-            if (countedTimeoutKeys.Add(key))
+            if (timedOutMeters.Add(key))
                 consecutiveMeterTimeouts++;
             return consecutiveMeterTimeouts >= 3
                 ? PlcReadFailureScope.Transport

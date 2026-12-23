@@ -15,6 +15,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
     public const int MaxWriteRegisters = 123;
 
     private readonly IModbusMaster _master;
+    private readonly int _timeoutMilliseconds;
     private readonly byte _unitId;
     private readonly ModbusDriverOptions _options;
     private readonly SemaphoreSlim _operationLock;
@@ -48,10 +49,17 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         _ownsMaster = ownsMaster;
         _ownsOperationLock = ownsOperationLock;
 
-        int timeout = timeoutMilliseconds > 0 ? timeoutMilliseconds : 3000;
-        _master.Transport.ReadTimeout = timeout;
-        _master.Transport.WriteTimeout = timeout;
-        _master.Transport.Retries = 0;
+        _timeoutMilliseconds = timeoutMilliseconds > 0 ? timeoutMilliseconds : 3000;
+        // A new shared adapter can be created in the middle of another station's request.
+        if (ownsMaster) ConfigureTransport();
+    }
+
+    private void ConfigureTransport()
+    {
+        var transport = _master.Transport;
+        if (transport.ReadTimeout != _timeoutMilliseconds) transport.ReadTimeout = _timeoutMilliseconds;
+        if (transport.WriteTimeout != _timeoutMilliseconds) transport.WriteTimeout = _timeoutMilliseconds;
+        transport.Retries = 0;
     }
 
     public static NModbusMasterAdapter CreateShared(
@@ -77,6 +85,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         _operationLock.Wait();
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             bool[] result = new bool[count];
             int copied = 0;
             while (copied < count)
@@ -104,6 +113,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         _operationLock.Wait();
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             ushort[] result = new ushort[count];
             int copied = 0;
             while (copied < count)
@@ -132,6 +142,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         _operationLock.Wait();
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             int written = 0;
             while (written < values.Length)
             {
@@ -167,6 +178,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         _operationLock.Wait();
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             WriteRegisterSegments(startAddress, values);
         }
         finally
@@ -186,6 +198,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             bool[] result = new bool[count];
             int copied = 0;
             while (copied < count)
@@ -218,6 +231,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             ushort[] result = new ushort[count];
             int copied = 0;
             while (copied < count)
@@ -250,6 +264,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             int written = 0;
             while (written < values.Length)
             {
@@ -289,6 +304,7 @@ public sealed class NModbusMasterAdapter : IModbusMasterAdapter
         await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (!_ownsMaster) ConfigureTransport();
             int written = 0;
             while (written < values.Length)
             {

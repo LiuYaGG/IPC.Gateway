@@ -354,6 +354,16 @@ namespace IPC.EdgeGateway
                 if (!response.Success)
                     return WriteFailure(response.ErrorMessage);
 
+                if (response.OutcomeUnknown)
+                {
+                    // Preserve the last actual sample even for write-only nodes.
+                    value = variable.Value;
+                    statusCode = StatusCodes.Uncertain;
+                    timestamp = variable.Timestamp;
+                    _status.LastError = response.ErrorMessage;
+                    return new ServiceResult(StatusCodes.GoodCompletesAsynchronously);
+                }
+
                 // Use the runtime's readback, including scaling and quality, rather than echoing the request.
                 if (tag.AccessMode != TagAccessMode.WriteOnly)
                 {

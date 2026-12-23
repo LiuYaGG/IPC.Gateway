@@ -141,18 +141,20 @@ internal static class ProtocolDiagnosticEndpoints
             c.Port is < 1 or > 65535) return "Invalid network port.";
         if (c.TimeoutMilliseconds is < 100 or > 10000) return "Timeout must be between 100 and 10000 ms.";
         if ((c.DriverOptionsJson?.Length ?? 0) > 16384) return "Driver options are too large.";
-        if (!string.IsNullOrWhiteSpace(c.DriverOptionsJson))
+        try
         {
-            try
+            if (!string.IsNullOrWhiteSpace(c.DriverOptionsJson))
             {
                 using var options = JsonDocument.Parse(c.DriverOptionsJson);
                 if (options.RootElement.ValueKind != JsonValueKind.Object) return "Driver options must be a JSON object.";
-                if (c.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp)
-                    ModbusDriverOptions.ParseNetwork(c.DriverOptionsJson);
             }
-            catch (JsonException) { return "Driver options must be a JSON object."; }
-            catch (ArgumentException ex) { return ex.Message; }
+            if (c.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp)
+                ModbusDriverOptions.ParseNetwork(c.DriverOptionsJson).ResolveNetworkUnitId(c.Rack);
+            if (c.Protocol is PlcProtocol.ModbusRtu or PlcProtocol.ModbusAscii)
+                ModbusDriverOptions.ResolveLegacySlaveId(c.Rack);
         }
+        catch (JsonException) { return "Driver options must be a JSON object."; }
+        catch (ArgumentException ex) { return ex.Message; }
         if (request.Operation is not ("connect" or "read" or "batch" or "write")) return "Invalid diagnostic operation.";
         bool probe = request.Operation == "connect" && ProtocolDiagnosticRunner.NeedsProbe(c);
         int n = request.Items?.Count ?? -1;
@@ -171,7 +173,8 @@ internal static class ProtocolDiagnosticEndpoints
             if (!request.ConfirmWrite) return "Explicit write confirmation is required.";
             var item = request.Items![0];
             if (item.ValueText == null || item.ValueText.Length > 32768) return "Write value is missing or too large.";
-            if (!RuntimeEngine.TryValidateWriteValue(item.DataType, item.ValueText, item.ElementCount, out var error)) return error;
+            if (!RuntimeEngine.TryPrepareWriteValue(item.DataType, item.ValueText, item.ElementCount, out var normalized, out var error)) return error;
+            item.ValueText = normalized;
         }
         return null;
     }

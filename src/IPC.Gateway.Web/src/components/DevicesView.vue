@@ -1982,12 +1982,14 @@ async function submitWriteTag() {
     }, headers)
     if (!result.success) {
       const execution=result.writeExecution
-      writeUncertain.value=!!execution && ['Unknown','Partial'].includes(execution.outcome)
+      writeUncertain.value=!!result.outcomeUnknown || (!!execution && ['Unknown','Partial'].includes(execution.outcome))
       writeError.value=[result.errorMessage || tx('写入失败'),execution?executionSummary(execution):''].filter(Boolean).join(' · ')
       notify.error(writeError.value)
       return
     }
-    if (normalizeKey(result.quality) === 'readerror' || result.errorMessage) {
+    if (result.outcomeUnknown) {
+      notify.warning('请求已发出，未收到设备确认，按成功处理。请核对现场值，勿直接重试。')
+    } else if (normalizeKey(result.quality) === 'readerror' || result.errorMessage) {
       notify.warning('写入已确认，但当前值回读失败，请稍后刷新确认当前值')
     } else {
       notify.success(

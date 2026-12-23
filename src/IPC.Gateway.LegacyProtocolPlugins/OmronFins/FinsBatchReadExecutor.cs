@@ -99,9 +99,7 @@ namespace IPC.Plc.Communication.OmronFins
                 PlcBatchReadRequest request = EnsureRequest(requests[i]);
                 try
                 {
-                    EnsureSupportedType(request.DataType);
-                    if (request.ElementOffset < 0)
-                        throw new ArgumentOutOfRangeException("ElementOffset");
+                    FinsDataCodec.EnsureSupportedType(request.DataType, request.ElementOffset);
 
                     items.Add(FinsBatchReadItem.Create(i, request, driverOptions));
                 }
@@ -253,13 +251,22 @@ namespace IPC.Plc.Communication.OmronFins
 
                 byte[] itemData = new byte[length];
                 Buffer.BlockCopy(data, offset, itemData, 0, length);
-                object value = item.Kind == FinsBatchReadKind.Bit
-                    ? FinsDataCodec.DecodeBits(item.Request.DataType, itemData, item.ValueCount)
-                    : FinsDataCodec.DecodeWords(item.Request.DataType, itemData, item.ValueCount, dataFormat);
-                string areaName = item.Area.Name + (item.Kind == FinsBatchReadKind.Bit ? ".BIT" : ".WORD");
-                results[item.Index] = PlcBatchReadResult.FromSuccess(
-                    item.Request,
-                    new PlcReadResult(item.AreaCode, areaName, value));
+                // Framing is valid. A conversion failure belongs only to this item.
+                try
+                {
+                    object value = item.Kind == FinsBatchReadKind.Bit
+                        ? FinsDataCodec.DecodeBits(item.Request.DataType, itemData, item.ValueCount)
+                        : FinsDataCodec.DecodeWords(item.Request.DataType, itemData, item.ValueCount, dataFormat);
+                    string areaName = item.Area.Name + (item.Kind == FinsBatchReadKind.Bit ? ".BIT" : ".WORD");
+                    results[item.Index] = PlcBatchReadResult.FromSuccess(
+                        item.Request,
+                        new PlcReadResult(item.AreaCode, areaName, value));
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is FormatException ||
+                    ex is InvalidOperationException || ex is OverflowException || ex is NotSupportedException)
+                {
+                    results[item.Index] = PlcBatchReadResult.FromFailure(item.Request, ex.Message, PlcReadFailureScope.Tag);
+                }
                 offset += length;
             }
         }
@@ -512,15 +519,5 @@ namespace IPC.Plc.Communication.OmronFins
         {
             return request ?? new PlcBatchReadRequest(string.Empty, PlcDataType.Int16, 1, 0);
         }
-
-        private static void EnsureSupportedType(PlcDataType dataType)
-        {
-            if (dataType == PlcDataType.Coil ||
-                dataType == PlcDataType.CoilArray ||
-                dataType == PlcDataType.DiscreteInput ||
-                dataType == PlcDataType.DiscreteInputArray)
-                throw new NotSupportedException("FINS does not support Modbus Coil/Discrete Input data types. Use BOOL or BOOL[] instead.");
-        }
-
     }
 }

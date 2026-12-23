@@ -131,7 +131,7 @@ public sealed partial class RuntimeEngine
             if (state.Subscription?.IsActive == true && device.Enabled && channelEnabled)
             {
                 List<PlcSubscriptionRequest> requests = BuildSubscriptionRequests(state);
-                string fingerprint = CreateSubscriptionFingerprint(requests, CreateSubscriptionOptions(requests));
+                string fingerprint = CreateSubscriptionFingerprint(requests, CreateSubscriptionOptions(requests, device));
                 if (!string.Equals(fingerprint, state.SubscriptionFingerprint, StringComparison.Ordinal))
                 {
                     state.SubscriptionFingerprint = string.Empty;

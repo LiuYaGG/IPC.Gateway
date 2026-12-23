@@ -57,8 +57,14 @@ namespace IPC.Plc.Communication.MitsubishiMc
 
         public static int GetDeviceOffset(PlcDataType dataType, int elementOffset)
         {
+            if (elementOffset < 0)
+                throw new ArgumentOutOfRangeException(nameof(elementOffset));
             if (!PlcDataTypeHelper.IsArray(dataType))
+            {
+                if (elementOffset != 0)
+                    throw new ArgumentException("三菱非数组、非位标签不支持元素偏移，请直接指定起始地址。", nameof(elementOffset));
                 return 0;
+            }
             if (dataType == PlcDataType.BoolArray)
                 return elementOffset;
             return GetWordCount(GetScalarType(dataType), elementOffset);

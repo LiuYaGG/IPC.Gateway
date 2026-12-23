@@ -83,6 +83,13 @@ namespace IPC.Plc.Communication.Core
         public string OpcUaSecurityPolicy { get; set; }
         public string OpcUaMessageSecurityMode { get; set; }
         public bool OpcUaAutoTrustServerCertificate { get; set; }
+        // Legacy protobuf projects can omit this field and skip the constructor.
+        private int _opcUaQueueSize;
+        public int OpcUaQueueSize
+        {
+            get => _opcUaQueueSize == 0 ? 16 : _opcUaQueueSize;
+            set => _opcUaQueueSize = value;
+        }
         public string OpcDaServerProgId { get; set; }
         public string OpcDaGroupName { get; set; }
         public string DriverId { get; set; }

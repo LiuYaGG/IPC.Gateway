@@ -44,6 +44,9 @@ namespace IPC.Plc.Communication.MitsubishiMc
         private TcpClient _tcpClient;
         private NetworkStream _stream;
         private UdpClient _udpClient;
+        private readonly bool _usesUdpSerial;
+        private bool _udpRequestSent;
+        private readonly Queue<int> _recentUdpPorts = new Queue<int>();
         private IPEndPoint _udpRemoteEndPoint;
 
         public McClient(PlcConnectionOptions options)
@@ -54,6 +57,7 @@ namespace IPC.Plc.Communication.MitsubishiMc
             _options = options;
             McDriverOptions driverOptions = McDriverOptions.Parse(options);
             _frameCodec = McFrameCodecFactory.Create(driverOptions);
+            _usesUdpSerial = string.Equals(driverOptions.FrameType, "4E", StringComparison.OrdinalIgnoreCase);
             _maxBatchGapPoints = driverOptions.MaxBatchGapPoints;
             if (_options.Port <= 0)
                 _options.Port = 5000;
@@ -86,10 +90,7 @@ namespace IPC.Plc.Communication.MitsubishiMc
                     throw new InvalidOperationException("PLC 地址验证失败: " + _options.Host);
 
                 _udpRemoteEndPoint = new IPEndPoint(addresses[0], _options.Port);
-                _udpClient = new UdpClient();
-                _udpClient.Client.ReceiveTimeout = _options.TimeoutMilliseconds;
-                _udpClient.Client.SendTimeout = _options.TimeoutMilliseconds;
-                _udpClient.Connect(_udpRemoteEndPoint);
+                OpenUdpSocket();
                 return;
             }
 
@@ -119,10 +120,7 @@ namespace IPC.Plc.Communication.MitsubishiMc
                     throw new InvalidOperationException("PLC address resolution failed: " + _options.Host);
 
                 _udpRemoteEndPoint = new IPEndPoint(addresses[0], _options.Port);
-                _udpClient = new UdpClient();
-                _udpClient.Client.ReceiveTimeout = _options.TimeoutMilliseconds;
-                _udpClient.Client.SendTimeout = _options.TimeoutMilliseconds;
-                _udpClient.Connect(_udpRemoteEndPoint);
+                OpenUdpSocket();
                 return;
             }
 
@@ -131,6 +129,55 @@ namespace IPC.Plc.Communication.MitsubishiMc
             _tcpClient.ReceiveTimeout = _options.TimeoutMilliseconds;
             _tcpClient.SendTimeout = _options.TimeoutMilliseconds;
             _stream = _tcpClient.GetStream();
+        }
+
+        // 3E has no transaction ID. Late replies must stay on the old socket, even
+        // when they arrive after sending the next request or retry to the same PLC.
+        private void OpenUdpSocket()
+        {
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                var socket = new UdpClient(_udpRemoteEndPoint.AddressFamily);
+                try
+                {
+                    socket.Client.ReceiveTimeout = _options.TimeoutMilliseconds;
+                    socket.Client.SendTimeout = _options.TimeoutMilliseconds;
+                    socket.Connect(_udpRemoteEndPoint);
+                    if (!_usesUdpSerial)
+                    {
+                        int port = ((IPEndPoint)socket.Client.LocalEndPoint).Port;
+                        if (_recentUdpPorts.Contains(port))
+                        {
+                            socket.Close();
+                            continue;
+                        }
+                        _recentUdpPorts.Enqueue(port);
+                        if (_recentUdpPorts.Count > 64)
+                            _recentUdpPorts.Dequeue();
+                    }
+                }
+                catch
+                {
+                    socket.Close();
+                    throw;
+                }
+
+                UdpClient previous = _udpClient;
+                _udpClient = socket;
+                _udpRequestSent = false;
+                previous?.Close();
+                return;
+            }
+            throw new IOException("无法分配独立的 Mitsubishi MC 3E UDP 请求端口。");
+        }
+
+        private void PrepareUdpRequest()
+        {
+            if (_usesUdpSerial)
+                DrainPendingUdpResponses();
+            else if (_udpRequestSent)
+                OpenUdpSocket();
+            _udpRequestSent = true;
         }
 
         public void Disconnect()
@@ -758,7 +805,7 @@ namespace IPC.Plc.Communication.MitsubishiMc
             {
                 try
                 {
-                    DrainPendingUdpResponses();
+                    PrepareUdpRequest();
                     _udpClient.Send(request, request.Length);
                     PlcDiagnosticTrace.Record("TX", request);
                     IPEndPoint remote = null;
@@ -789,7 +836,7 @@ namespace IPC.Plc.Communication.MitsubishiMc
             {
                 try
                 {
-                    DrainPendingUdpResponses();
+                    PrepareUdpRequest();
                     using CancellationTokenSource udpTimeout = CreateUdpOperationCancellationTokenSource(cancellationToken);
                     await _udpClient.SendAsync(request, request.Length).WaitAsync(udpTimeout.Token).ConfigureAwait(false);
                     PlcDiagnosticTrace.Record("TX", request);

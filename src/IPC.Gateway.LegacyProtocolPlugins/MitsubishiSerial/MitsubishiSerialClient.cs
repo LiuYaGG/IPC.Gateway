@@ -331,37 +331,38 @@ namespace IPC.Plc.Communication.MitsubishiSerial
         {
             lock (_channelLease.SyncRoot)
             {
-            string body = command + address.DeviceCode + address.DeviceNumber.ToString("X4", CultureInfo.InvariantCulture) + points.ToString("X2", CultureInfo.InvariantCulture) + (data ?? string.Empty);
-            byte[] frame = BuildFrame(body);
-            _serialPort.DiscardInBuffer();
-            _serialPort.Write(frame, 0, frame.Length);
+                _channelLease.ApplyTimeout();
+                string body = command + address.DeviceCode + address.DeviceNumber.ToString("X4", CultureInfo.InvariantCulture) + points.ToString("X2", CultureInfo.InvariantCulture) + (data ?? string.Empty);
+                byte[] frame = BuildFrame(body);
+                _serialPort.DiscardInBuffer();
+                _serialPort.Write(frame, 0, frame.Length);
 
-            int first = _serialPort.ReadByte();
-            if (first == Ack)
-                return string.Empty;
-            if (first == Nak)
-                throw new InvalidOperationException("Mitsubishi 系列 PLC 返回 NAK");
-            if (first != Stx)
-                throw new InvalidOperationException("Mitsubishi 系列响应帧类型错误 0x" + first.ToString("X2", CultureInfo.InvariantCulture));
+                int first = _serialPort.ReadByte();
+                if (first == Ack)
+                    return string.Empty;
+                if (first == Nak)
+                    throw new InvalidOperationException("Mitsubishi 系列 PLC 返回 NAK");
+                if (first != Stx)
+                    throw new InvalidOperationException("Mitsubishi 系列响应帧类型错误 0x" + first.ToString("X2", CultureInfo.InvariantCulture));
 
-            MemoryStream content = new MemoryStream();
-            while (true)
-            {
-                int value = _serialPort.ReadByte();
-                if (value < 0)
-                    throw new IOException("Mitsubishi 系列连接已断开");
-                if (value == Etx)
-                    break;
-                content.WriteByte((byte)value);
-            }
+                MemoryStream content = new MemoryStream();
+                while (true)
+                {
+                    int value = _serialPort.ReadByte();
+                    if (value < 0)
+                        throw new IOException("Mitsubishi 系列连接已断开");
+                    if (value == Etx)
+                        break;
+                    content.WriteByte((byte)value);
+                }
 
-            byte[] bccBytes = ReadExact(2);
-            byte expected = ComputeBcc(content.ToArray(), Etx);
-            byte actual = byte.Parse(Encoding.ASCII.GetString(bccBytes), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            if (expected != actual)
-                throw new InvalidOperationException("Mitsubishi 系列 BCC 校验失败");
+                byte[] bccBytes = ReadExact(2);
+                byte expected = ComputeBcc(content.ToArray(), Etx);
+                byte actual = byte.Parse(Encoding.ASCII.GetString(bccBytes), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                if (expected != actual)
+                    throw new InvalidOperationException("Mitsubishi 系列 BCC 校验失败");
 
-            return Encoding.ASCII.GetString(content.ToArray());
+                return Encoding.ASCII.GetString(content.ToArray());
             }
         }
 

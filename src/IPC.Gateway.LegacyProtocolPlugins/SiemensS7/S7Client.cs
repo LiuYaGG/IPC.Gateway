@@ -43,6 +43,7 @@ namespace IPC.Plc.Communication.SiemensS7
         private readonly PlcConnectionOptions _options;
         private readonly int _maxItemsPerRequest;
         private int _pduSize;
+        private bool _negotiated;
 
         public S7Client(PlcConnectionOptions options)
         {
@@ -63,7 +64,7 @@ namespace IPC.Plc.Communication.SiemensS7
         public string ControllerProfile { get; private set; }
         public ushort LocalTsap { get; private set; }
         public ushort RemoteTsap { get; private set; }
-        public bool IsConnected { get { return _tcpClient != null && _tcpClient.Connected && _stream != null; } }
+        public bool IsConnected { get { return _negotiated && _tcpClient != null && _tcpClient.Connected && _stream != null; } }
         public PlcProtocol Protocol { get { return PlcProtocol.SiemensS7; } }
 
         public void Connect()
@@ -71,18 +72,28 @@ namespace IPC.Plc.Communication.SiemensS7
             if (IsConnected)
                 return;
 
-            _tcpClient = new TcpClient();
-            IAsyncResult async = _tcpClient.BeginConnect(_options.Host, _options.Port, null, null);
-            if (!async.AsyncWaitHandle.WaitOne(_options.TimeoutMilliseconds))
-                throw new TimeoutException("连接 Siemens S7 PLC 超时。");
+            Disconnect();
+            try
+            {
+                _tcpClient = new TcpClient();
+                IAsyncResult async = _tcpClient.BeginConnect(_options.Host, _options.Port, null, null);
+                if (!async.AsyncWaitHandle.WaitOne(_options.TimeoutMilliseconds))
+                    throw new TimeoutException("连接 Siemens S7 PLC 超时。");
 
-            _tcpClient.EndConnect(async);
-            _tcpClient.ReceiveTimeout = _options.TimeoutMilliseconds;
-            _tcpClient.SendTimeout = _options.TimeoutMilliseconds;
-            _stream = _tcpClient.GetStream();
+                _tcpClient.EndConnect(async);
+                _tcpClient.ReceiveTimeout = _options.TimeoutMilliseconds;
+                _tcpClient.SendTimeout = _options.TimeoutMilliseconds;
+                _stream = _tcpClient.GetStream();
 
-            SendIsoConnectionRequest();
-            SendSetupCommunication();
+                SendIsoConnectionRequest();
+                SendSetupCommunication();
+                _negotiated = true;
+            }
+            catch
+            {
+                Disconnect();
+                throw;
+            }
         }
 
         public async ValueTask ConnectAsync(CancellationToken cancellationToken)
@@ -90,18 +101,30 @@ namespace IPC.Plc.Communication.SiemensS7
             if (IsConnected)
                 return;
 
-            _tcpClient = new TcpClient();
-            await _tcpClient.ConnectAsync(_options.Host, _options.Port, cancellationToken).ConfigureAwait(false);
-            _tcpClient.ReceiveTimeout = _options.TimeoutMilliseconds;
-            _tcpClient.SendTimeout = _options.TimeoutMilliseconds;
-            _stream = _tcpClient.GetStream();
+            Disconnect();
+            try
+            {
+                _tcpClient = new TcpClient();
+                await _tcpClient.ConnectAsync(_options.Host, _options.Port, cancellationToken).ConfigureAwait(false);
+                _tcpClient.ReceiveTimeout = _options.TimeoutMilliseconds;
+                _tcpClient.SendTimeout = _options.TimeoutMilliseconds;
+                _stream = _tcpClient.GetStream();
 
-            await SendIsoConnectionRequestAsync(cancellationToken).ConfigureAwait(false);
-            await SendSetupCommunicationAsync(cancellationToken).ConfigureAwait(false);
+                await SendIsoConnectionRequestAsync(cancellationToken).ConfigureAwait(false);
+                await SendSetupCommunicationAsync(cancellationToken).ConfigureAwait(false);
+                _negotiated = true;
+            }
+            catch
+            {
+                Disconnect();
+                throw;
+            }
         }
 
         public void Disconnect()
         {
+            _negotiated = false;
+            _pduSize = DefaultPduSize;
             if (_stream != null)
                 _stream.Dispose();
             if (_tcpClient != null)
@@ -520,11 +543,7 @@ namespace IPC.Plc.Communication.SiemensS7
             };
 
             byte[] response = SendS7(request);
-            int s7 = GetS7Offset(response);
-            if (response.Length >= s7 + 20)
-                _pduSize = (response[s7 + 18] << 8) | response[s7 + 19];
-            if (_pduSize <= 0)
-                _pduSize = DefaultPduSize;
+            _pduSize = ParseSetupResponse(response, request);
         }
 
         private async ValueTask SendSetupCommunicationAsync(CancellationToken cancellationToken)
@@ -536,11 +555,24 @@ namespace IPC.Plc.Communication.SiemensS7
             };
 
             byte[] response = await SendS7Async(request, cancellationToken).ConfigureAwait(false);
+            _pduSize = ParseSetupResponse(response, request);
+        }
+
+        private int ParseSetupResponse(byte[] response, byte[] request)
+        {
             int s7 = GetS7Offset(response);
-            if (response.Length >= s7 + 20)
-                _pduSize = (response[s7 + 18] << 8) | response[s7 + 19];
-            if (_pduSize <= 0)
-                _pduSize = DefaultPduSize;
+            EnsureAckData(response, s7);
+            if (response.Length != s7 + 20 || response[4] != 2 || response[5] != 0xF0 || response[6] != 0x80 ||
+                response[s7 + 4] != request[4] || response[s7 + 5] != request[5] ||
+                response[s7 + 6] != 0 || response[s7 + 7] != 8 || response[s7 + 8] != 0 || response[s7 + 9] != 0 ||
+                response[s7 + 12] != 0xF0 || (response[s7 + 14] | response[s7 + 15]) == 0 ||
+                (response[s7 + 16] | response[s7 + 17]) == 0)
+                throw new InvalidOperationException("S7 Setup Communication 响应与请求不匹配或参数无效。");
+
+            int negotiated = (response[s7 + 18] << 8) | response[s7 + 19];
+            if (negotiated < 64 || negotiated > ((request[16] << 8) | request[17]))
+                throw new InvalidOperationException("S7 Setup Communication 协商的 PDU 长度无效。");
+            return negotiated;
         }
 
         private byte[] BuildReadRequest(S7Address address, int byteCount)

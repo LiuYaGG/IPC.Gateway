@@ -189,8 +189,8 @@ namespace IPC.Plc.Communication.OmronFins
 
         public PlcReadResult Read(string addressText, PlcDataType dataType, int elementCount, int elementOffset)
         {
+            FinsDataCodec.EnsureSupportedType(dataType, elementOffset);
             EnsureConnected();
-            EnsureSupportedType(dataType);
             if (elementCount <= 0)
                 elementCount = 1;
 
@@ -225,8 +225,8 @@ namespace IPC.Plc.Communication.OmronFins
             int elementOffset,
             CancellationToken cancellationToken)
         {
+            FinsDataCodec.EnsureSupportedType(dataType, elementOffset);
             await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
-            EnsureSupportedType(dataType);
             if (elementCount <= 0)
                 elementCount = 1;
 
@@ -307,8 +307,8 @@ namespace IPC.Plc.Communication.OmronFins
         public void Write(string addressText, PlcDataType dataType, string valueText, int elementOffset)
         {
             if (dataType == PlcDataType.String) throw new ArgumentException("字符串写入必须提供标签配置的长度，请使用 WriteStringAsync。");
+            FinsDataCodec.EnsureSupportedType(dataType, elementOffset);
             EnsureConnected();
-            EnsureSupportedType(dataType);
 
             FinsAddress address = FinsAddress.Parse(addressText, dataType, _driverOptions);
             if (FinsDataCodec.IsBitType(dataType))
@@ -338,8 +338,8 @@ namespace IPC.Plc.Communication.OmronFins
             CancellationToken cancellationToken)
         {
             if (dataType == PlcDataType.String) throw new ArgumentException("字符串写入必须提供标签配置的长度，请使用 WriteStringAsync。");
+            FinsDataCodec.EnsureSupportedType(dataType, elementOffset);
             await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
-            EnsureSupportedType(dataType);
 
             FinsAddress address = FinsAddress.Parse(addressText, dataType, _driverOptions);
             if (FinsDataCodec.IsBitType(dataType))
@@ -804,15 +804,6 @@ namespace IPC.Plc.Communication.OmronFins
         {
             if (!IsConnected)
                 await ConnectAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        private static void EnsureSupportedType(PlcDataType dataType)
-        {
-            if (dataType == PlcDataType.Coil ||
-                dataType == PlcDataType.CoilArray ||
-                dataType == PlcDataType.DiscreteInput ||
-                dataType == PlcDataType.DiscreteInputArray)
-                throw new NotSupportedException("FINS 协议不使用 Modbus Coil/Discrete Input 类型，请选择 BOOL 或 BOOL[]。");
         }
 
         private void ApplyConfiguredNodes()

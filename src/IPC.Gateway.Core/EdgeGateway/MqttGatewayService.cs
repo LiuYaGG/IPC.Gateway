@@ -468,7 +468,7 @@ namespace IPC.EdgeGateway
                     UpdateStatus(delegate(MqttGatewayStatus status)
                     {
                         status.SuccessfulWrites++;
-                        status.LastWriteResult = "OK: " + request.DeviceName + "/" + request.GroupName + "/" + request.TagName;
+                        status.LastWriteResult = response.OutcomeUnknown ? response.ErrorMessage : "OK: " + request.DeviceName + "/" + request.GroupName + "/" + request.TagName;
                         status.LastError = string.Empty;
                     });
                 }

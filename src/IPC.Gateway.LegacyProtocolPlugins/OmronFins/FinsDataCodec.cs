@@ -36,6 +36,31 @@ namespace IPC.Plc.Communication.OmronFins
     {
         public const int DefaultStringBytes = 82;
 
+        public static void EnsureSupportedType(PlcDataType dataType, int elementOffset)
+        {
+            if (elementOffset < 0)
+                throw new ArgumentOutOfRangeException(nameof(elementOffset));
+            if (elementOffset != 0 && !PlcDataTypeHelper.IsArray(dataType))
+                throw new ArgumentException("FINS 仅数组支持元素偏移，请直接指定起始地址。", nameof(elementOffset));
+
+            switch (GetScalarType(dataType))
+            {
+                case PlcDataType.Bool:
+                case PlcDataType.Int16:
+                case PlcDataType.UInt16:
+                case PlcDataType.Int32:
+                case PlcDataType.UInt32:
+                case PlcDataType.Int64:
+                case PlcDataType.UInt64:
+                case PlcDataType.Float:
+                case PlcDataType.Double:
+                case PlcDataType.String:
+                    return;
+                default:
+                    throw new NotSupportedException("FINS 不支持数据类型 " + dataType + "，请使用 Bool、16/32/64 位数值、相应数组或字符串。");
+            }
+        }
+
         public static bool IsBitType(PlcDataType dataType)
         {
             return dataType == PlcDataType.Bool || dataType == PlcDataType.BoolArray;
@@ -71,9 +96,9 @@ namespace IPC.Plc.Communication.OmronFins
         public static int GetWordCount(PlcDataType dataType, int elementCount)
         {
             if (dataType == PlcDataType.String)
-                return (GetStringByteCount(elementCount) + 1) / 2;
+                return (int)((GetStringByteCount(elementCount) + 1L) / 2);
 
-            return (PlcDataTypeHelper.GetElementSize(dataType) * elementCount + 1) / 2;
+            return checked((int)(((long)PlcDataTypeHelper.GetElementSize(dataType) * elementCount + 1) / 2));
         }
 
         public static int GetElementCount(PlcDataType dataType, string writeText, int readCount)
@@ -87,6 +112,7 @@ namespace IPC.Plc.Communication.OmronFins
 
         public static int GetWordOffset(PlcDataType dataType, int elementOffset)
         {
+            EnsureSupportedType(dataType, elementOffset);
             if (!PlcDataTypeHelper.IsArray(dataType))
                 return 0;
             return GetWordCount(GetScalarType(dataType), elementOffset);

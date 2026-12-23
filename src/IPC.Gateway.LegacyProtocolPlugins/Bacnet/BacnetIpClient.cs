@@ -55,7 +55,7 @@ namespace IPC.Plc.Communication.Bacnet
                     _driverOptions.UseExclusivePort,
                     _driverOptions.DontFragment,
                     _driverOptions.MaxPayload,
-                    _driverOptions.LocalEndpointIp,
+                    SelectLocalAddress(_driverOptions.LocalEndpointIp, host, remotePort),
                     _driverOptions.Retries,
                     _driverOptions.BbmdAddress,
                     _driverOptions.BbmdPort,
@@ -70,6 +70,29 @@ namespace IPC.Plc.Communication.Bacnet
                 _channelLease = null;
                 _client = null;
                 throw;
+            }
+        }
+
+        // BACnet 4 requires an explicit local address on hosts with multiple NICs.
+        // Ask the OS for the route to this peer without sending a datagram.
+        private static string SelectLocalAddress(string configured, string host, int port)
+        {
+            if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
+            string ip = host.Split(':')[0];
+            if (!System.Net.IPAddress.TryParse(ip, out var target) ||
+                target.AddressFamily != AddressFamily.InterNetwork ||
+                target.Equals(System.Net.IPAddress.Any) || target.Equals(System.Net.IPAddress.Broadcast))
+                return string.Empty;
+            try
+            {
+                using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                socket.Connect(target, port);
+                return (socket.LocalEndPoint as System.Net.IPEndPoint)?.Address.ToString() ?? string.Empty;
+            }
+            catch (SocketException)
+            {
+                // Leave selection to the transport if no route is available yet.
+                return string.Empty;
             }
         }
 
@@ -95,14 +118,21 @@ namespace IPC.Plc.Communication.Bacnet
                 if (deviceId != (uint)_driverOptions.DeviceInstance)
                     return;
                 discovered = address;
-                received.Set();
+                try { received.Set(); }
+                catch (ObjectDisposedException) { /* Late reply after discovery timed out. */ }
             };
 
             _client.OnIam += handler;
             try
             {
                 lock (_channelLease.SyncRoot)
-                    _client.WhoIs(_driverOptions.DeviceInstance, _driverOptions.DeviceInstance, null, null);
+                {
+                    int instance = _driverOptions.DeviceInstance;
+                    if (string.IsNullOrWhiteSpace(_driverOptions.BbmdAddress))
+                        _client.WhoIs(instance, instance, configuredAddress, null);
+                    else
+                        _client.RemoteWhoIs(_driverOptions.BbmdAddress.Trim(), _driverOptions.BbmdPort, instance, instance, null);
+                }
                 int timeout = _options.TimeoutMilliseconds > 0 ? _options.TimeoutMilliseconds : 3000;
                 if (!received.Wait(timeout) || discovered == null)
                     throw new TimeoutException($"BACnet device instance {_driverOptions.DeviceInstance} did not answer Who-Is.");
@@ -114,6 +144,14 @@ namespace IPC.Plc.Communication.Bacnet
             }
         }
 
+        // A socket can be shared by devices with different request policies.
+        // Apply the current device's settings only inside the channel lock.
+        private void SetRequestPolicy(bool write = false)
+        {
+            _client.Timeout = _options.TimeoutMilliseconds > 0 ? _options.TimeoutMilliseconds : 3000;
+            _client.Retries = write ? 1 : Math.Max(1, _driverOptions.Retries);
+        }
+
         public PlcReadResult Read(string address, PlcDataType dataType, int elementCount, int elementOffset)
         {
             EnsureConnected();
@@ -122,11 +160,14 @@ namespace IPC.Plc.Communication.Bacnet
             uint arrayIndex = tagAddress.HasArrayIndex ? tagAddress.ArrayIndex : uint.MaxValue;
             bool success;
             lock (_channelLease.SyncRoot)
+            {
+                SetRequestPolicy();
                 success = _client.ReadPropertyRequest(_address, tagAddress.ObjectId, tagAddress.PropertyId, out values, 0, arrayIndex);
+            }
             if (!success)
                 throw new TimeoutException("BACnet read property request timed out.");
 
-            object value = ConvertReadValues(values, dataType, elementCount);
+            object value = ConvertReadValues(values, dataType, elementCount, elementOffset);
             return new PlcReadResult(0, dataType.ToString(), value);
         }
 
@@ -171,10 +212,13 @@ namespace IPC.Plc.Communication.Bacnet
         {
             EnsureConnected();
             BacnetTagAddress tagAddress = BacnetTagAddress.Parse(address);
+            if (elementOffset != 0 || PlcDataTypeHelper.IsArray(dataType))
+                throw new PlcTagException("BACnet 数组写入需在地址中显式指定单个属性索引，并使用标量类型。");
             BacnetValue value = CreateWriteValue(tagAddress, dataType, valueText);
             bool success;
             lock (_channelLease.SyncRoot)
             {
+                SetRequestPolicy(write: true);
                 if (tagAddress.HasArrayIndex)
                 {
                     // This library exposes indexed writes through WritePropertyMultiple.
@@ -193,7 +237,7 @@ namespace IPC.Plc.Communication.Bacnet
                 }
             }
             if (!success)
-                throw new TimeoutException("BACnet write property request timed out.");
+                throw new PlcProtocolException(PlcReadFailureScope.Transport, "BACnet write property request timed out.", "WRITE_NO_REPLY");
         }
 
         public void Dispose()
@@ -298,8 +342,11 @@ namespace IPC.Plc.Communication.Bacnet
             var specifications = BuildReadAccessSpecifications(items);
             IList<BacnetReadAccessResult> response;
             lock (_channelLease.SyncRoot)
+            {
+                SetRequestPolicy();
                 if (!_client.ReadPropertyMultipleRequest(_address, specifications, out response))
                     throw new TimeoutException("BACnet read property multiple request timed out.");
+            }
             ApplyBatchResponse(items, response, results);
         }
 
@@ -370,7 +417,7 @@ namespace IPC.Plc.Communication.Bacnet
                     if (!TryFindPropertyValue(objectResult.values, item.Address, out propertyValue))
                         throw new InvalidOperationException("BACnet batch response did not include property " + item.Address.PropertyId + ".");
 
-                    object value = ConvertReadValues(propertyValue.value, item.Request.DataType, item.Request.ElementCount);
+                    object value = ConvertReadValues(propertyValue.value, item.Request.DataType, item.Request.ElementCount, item.Request.ElementOffset);
                     PlcReadResult result = new PlcReadResult(0, item.Request.DataType.ToString(), value);
                     results[item.Index] = PlcBatchReadResult.FromSuccess(item.Request, result);
                 }
@@ -387,38 +434,18 @@ namespace IPC.Plc.Communication.Bacnet
             if (values == null)
                 return false;
 
-            bool hasFallback = false;
-            BacnetPropertyValue fallback = default(BacnetPropertyValue);
-            for (int i = 0; i < values.Count; i++)
+            // A response for one array index cannot stand in for the whole property.
+            uint index = address.HasArrayIndex ? address.ArrayIndex : uint.MaxValue;
+            foreach (var value in values)
             {
-                BacnetPropertyValue value = values[i];
-                if (value.property.propertyIdentifier != (uint)address.PropertyId)
-                    continue;
-
-                if (!address.HasArrayIndex)
-                {
-                    fallback = value;
-                    hasFallback = true;
-                    if (value.property.propertyArrayIndex == uint.MaxValue)
-                    {
-                        propertyValue = value;
-                        return true;
-                    }
-                    continue;
-                }
-
-                if (value.property.propertyArrayIndex == address.ArrayIndex)
+                if (value.property.propertyIdentifier == (uint)address.PropertyId &&
+                    value.property.propertyArrayIndex == index)
                 {
                     propertyValue = value;
                     return true;
                 }
             }
-
-            if (!hasFallback)
-                return false;
-
-            propertyValue = fallback;
-            return true;
+            return false;
         }
 
         private void EnsureConnected()
@@ -427,18 +454,49 @@ namespace IPC.Plc.Communication.Bacnet
                 throw new InvalidOperationException("BACnet/IP client is not connected.");
         }
 
-        private static object ConvertReadValues(IList<BacnetValue> values, PlcDataType dataType, int elementCount)
+        private static object ConvertReadValues(IList<BacnetValue> values, PlcDataType dataType, int elementCount, int elementOffset)
         {
             if (values == null || values.Count == 0)
-                return DefaultValue(dataType);
+                throw new PlcTagException("BACnet 属性未返回有效值。");
+            if (elementCount < 1 || elementOffset < 0)
+                throw new PlcTagException("BACnet 读取长度或偏移无效。");
 
-            if (IsArrayType(dataType) || elementCount > 1)
+            if (!PlcDataTypeHelper.IsArray(dataType))
             {
-                object[] rawValues = values.Select(item => item.Value).ToArray();
-                return ConvertArray(rawValues, dataType);
+                // A String length is not the number of property values.
+                if (elementOffset != 0 || values.Count != 1 || (elementCount != 1 && dataType != PlcDataType.String))
+                    throw new PlcTagException("BACnet 标量标签需要单个属性值，元素偏移必须为零。");
+                return ConvertScalar(RequireValue(values[0]), dataType);
             }
 
-            return ConvertScalar(values[0].Value, dataType);
+            if (values.Count == 1 && RequireValue(values[0]) is byte[] bytes &&
+                (dataType == PlcDataType.ByteArray || dataType == PlcDataType.UInt8Array))
+            {
+                CheckArrayRange(bytes.Length, elementOffset, elementCount);
+                byte[] slice = new byte[elementCount];
+                Array.Copy(bytes, elementOffset, slice, 0, elementCount);
+                return slice;
+            }
+
+            CheckArrayRange(values.Count, elementOffset, elementCount);
+            object[] rawValues = new object[elementCount];
+            for (int i = 0; i < elementCount; i++)
+                rawValues[i] = RequireValue(values[elementOffset + i]);
+            return ConvertArray(rawValues, dataType);
+        }
+
+        private static void CheckArrayRange(int available, int offset, int count)
+        {
+            if (offset > available - count)
+                throw new PlcTagException("BACnet 数组响应长度不足，无法读取指定范围。");
+        }
+
+        private static object RequireValue(BacnetValue value)
+        {
+            if (value.Value == null || value.Tag == BacnetApplicationTags.BACNET_APPLICATION_TAG_ERROR ||
+                value.Tag == BacnetApplicationTags.BACNET_APPLICATION_TAG_EMPTYLIST)
+                throw new PlcTagException("BACnet 属性为空或返回错误。");
+            return value.Value;
         }
 
         private static object ConvertArray(object[] values, PlcDataType dataType)
@@ -449,6 +507,11 @@ namespace IPC.Plc.Communication.Bacnet
                 case PlcDataType.CoilArray:
                 case PlcDataType.DiscreteInputArray:
                     return values.Select(ToBoolean).ToArray();
+                case PlcDataType.ByteArray:
+                case PlcDataType.UInt8Array:
+                    return values.Select(item => Convert.ToByte(item, CultureInfo.InvariantCulture)).ToArray();
+                case PlcDataType.Int8Array:
+                    return values.Select(item => Convert.ToSByte(item, CultureInfo.InvariantCulture)).ToArray();
                 case PlcDataType.Int16Array:
                     return values.Select(item => Convert.ToInt16(item, CultureInfo.InvariantCulture)).ToArray();
                 case PlcDataType.UInt16Array:
@@ -466,7 +529,7 @@ namespace IPC.Plc.Communication.Bacnet
                 case PlcDataType.DoubleArray:
                     return values.Select(item => Convert.ToDouble(item, CultureInfo.InvariantCulture)).ToArray();
                 default:
-                    return values.Select(item => ConvertScalar(item, dataType)).ToArray();
+                    throw new PlcTagException("BACnet 不支持该数组类型。");
             }
         }
 
@@ -478,6 +541,11 @@ namespace IPC.Plc.Communication.Bacnet
                 case PlcDataType.Coil:
                 case PlcDataType.DiscreteInput:
                     return ToBoolean(value);
+                case PlcDataType.Byte:
+                case PlcDataType.UInt8:
+                    return Convert.ToByte(value, CultureInfo.InvariantCulture);
+                case PlcDataType.Int8:
+                    return Convert.ToSByte(value, CultureInfo.InvariantCulture);
                 case PlcDataType.Int16:
                     return Convert.ToInt16(value, CultureInfo.InvariantCulture);
                 case PlcDataType.UInt16:
@@ -516,6 +584,11 @@ namespace IPC.Plc.Communication.Bacnet
                 case PlcDataType.Coil:
                 case PlcDataType.DiscreteInput:
                     return new BacnetValue(BacnetApplicationTags.BACNET_APPLICATION_TAG_BOOLEAN, ToBoolean(text));
+                case PlcDataType.Int8:
+                    return new BacnetValue(BacnetApplicationTags.BACNET_APPLICATION_TAG_SIGNED_INT, (int)sbyte.Parse(text, CultureInfo.InvariantCulture));
+                case PlcDataType.Byte:
+                case PlcDataType.UInt8:
+                    return new BacnetValue(BacnetApplicationTags.BACNET_APPLICATION_TAG_UNSIGNED_INT, (uint)byte.Parse(text, CultureInfo.InvariantCulture));
                 case PlcDataType.Int16:
                 case PlcDataType.Int32:
                     return new BacnetValue(BacnetApplicationTags.BACNET_APPLICATION_TAG_SIGNED_INT, int.Parse(text, CultureInfo.InvariantCulture));
@@ -556,30 +629,20 @@ namespace IPC.Plc.Communication.Bacnet
             string text = Convert.ToString(value, CultureInfo.InvariantCulture);
             if (string.Equals(text, "active", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(text, "true", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(text, "yes", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(text, "on", StringComparison.OrdinalIgnoreCase))
                 return true;
             if (string.Equals(text, "inactive", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(text, "false", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(text, "no", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(text, "off", StringComparison.OrdinalIgnoreCase))
                 return false;
 
             double numeric;
-            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out numeric) && Math.Abs(numeric) > double.Epsilon;
-        }
-
-        private static bool IsArrayType(PlcDataType dataType)
-        {
-            return dataType == PlcDataType.BoolArray ||
-                dataType == PlcDataType.Int16Array ||
-                dataType == PlcDataType.UInt16Array ||
-                dataType == PlcDataType.Int32Array ||
-                dataType == PlcDataType.UInt32Array ||
-                dataType == PlcDataType.Int64Array ||
-                dataType == PlcDataType.UInt64Array ||
-                dataType == PlcDataType.FloatArray ||
-                dataType == PlcDataType.DoubleArray ||
-                dataType == PlcDataType.CoilArray ||
-                dataType == PlcDataType.DiscreteInputArray;
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out numeric) &&
+                !double.IsNaN(numeric) && !double.IsInfinity(numeric))
+                return numeric != 0;
+            throw new PlcTagException("BACnet 布尔值无效。");
         }
 
         private static bool IsCommunicationException(Exception exception)
@@ -618,17 +681,6 @@ namespace IPC.Plc.Communication.Bacnet
         {
             return ((uint)objectId.Type).ToString(CultureInfo.InvariantCulture) + ":" +
                 objectId.Instance.ToString(CultureInfo.InvariantCulture);
-        }
-
-        private static object DefaultValue(PlcDataType dataType)
-        {
-            if (dataType == PlcDataType.String)
-                return string.Empty;
-            if (IsArrayType(dataType))
-                return Array.Empty<object>();
-            if (dataType == PlcDataType.Bool || dataType == PlcDataType.Coil || dataType == PlcDataType.DiscreteInput)
-                return false;
-            return 0;
         }
 
         private sealed class BacnetBatchItem
@@ -793,7 +845,9 @@ namespace IPC.Plc.Communication.Bacnet
                 new Dictionary<string, PlcSubscriptionRequest>(StringComparer.OrdinalIgnoreCase);
             private Dictionary<string, BacnetObjectId> _objects =
                 new Dictionary<string, BacnetObjectId>(StringComparer.Ordinal);
-            private bool _disposed;
+            private volatile bool _disposed;
+            private volatile bool _renewFailed;
+            private readonly BacnetClient _client;
 
             public BacnetCovSubscription(
                 BacnetIpClient owner,
@@ -803,13 +857,23 @@ namespace IPC.Plc.Communication.Bacnet
                 _owner = owner;
                 _onUpdate = onUpdate ?? throw new ArgumentNullException(nameof(onUpdate));
                 _processIdentifier = unchecked((uint)Interlocked.Increment(ref _nextProcessIdentifier));
-                _owner._client.OnCOVNotification += OnCovNotification;
                 ReplaceRequests(requests);
-                SubscribeObjects(false);
-                _renewTimer = new Timer(_ => Renew(), null, TimeSpan.FromSeconds(240), TimeSpan.FromSeconds(240));
+                _client = owner._client ?? throw new InvalidOperationException("BACnet/IP is disconnected.");
+                _client.OnCOVNotification += OnCovNotification;
+                try
+                {
+                    SubscribeObjects(false);
+                    _renewTimer = new Timer(_ => Renew(), null, TimeSpan.FromSeconds(240), TimeSpan.FromSeconds(240));
+                }
+                catch
+                {
+                    _disposed = true;
+                    _client.OnCOVNotification -= OnCovNotification;
+                    throw;
+                }
             }
 
-            public bool IsActive => !_disposed && _owner.IsConnected;
+            public bool IsActive => !_disposed && !_renewFailed && _owner.IsConnected && ReferenceEquals(_client, _owner._client);
 
             public IReadOnlyCollection<string> MonitoredKeys
             {
@@ -844,8 +908,9 @@ namespace IPC.Plc.Communication.Bacnet
                         return;
                     _disposed = true;
                     _renewTimer?.Dispose();
-                    SubscribeObjects(true);
-                    _owner._client.OnCOVNotification -= OnCovNotification;
+                    _client.OnCOVNotification -= OnCovNotification;
+                    try { SubscribeObjects(true); }
+                    catch (Exception) { /* Offline peers expire subscriptions on their own. */ }
                     _requests.Clear();
                     _objects.Clear();
                 }
@@ -875,14 +940,15 @@ namespace IPC.Plc.Communication.Bacnet
 
             private void SubscribeObjects(bool cancellation)
             {
-                if (_owner._client == null || _owner._address == null)
+                if (!ReferenceEquals(_client, _owner._client) || _owner._address == null)
                     return;
                 foreach (BacnetObjectId objectId in _objects.Values)
                 {
                     bool success;
                     lock (_owner._channelLease.SyncRoot)
                     {
-                        success = _owner._client.SubscribeCOVRequest(
+                        _owner.SetRequestPolicy();
+                        success = _client.SubscribeCOVRequest(
                             _owner._address,
                             objectId,
                             _processIdentifier,
@@ -900,9 +966,14 @@ namespace IPC.Plc.Communication.Bacnet
             {
                 lock (_syncRoot)
                 {
-                    if (_disposed || !_owner.IsConnected)
-                        return;
-                    SubscribeObjects(false);
+                    if (!IsActive) return;
+                    try { SubscribeObjects(false); }
+                    catch (Exception)
+                    {
+                        // Timer callbacks must not terminate the process. The engine
+                        // sees IsActive=false and switches back to polling.
+                        _renewFailed = true;
+                    }
                 }
             }
 
@@ -918,7 +989,7 @@ namespace IPC.Plc.Communication.Bacnet
                 ICollection<BacnetPropertyValue> values,
                 BacnetMaxSegments maxSegments)
             {
-                if (_disposed || subscriberProcessIdentifier != _processIdentifier)
+                if (!IsActive || subscriberProcessIdentifier != _processIdentifier)
                     return;
                 if (!string.Equals(address?.ToString(), _owner._address?.ToString(), StringComparison.OrdinalIgnoreCase))
                     return;
@@ -941,7 +1012,7 @@ namespace IPC.Plc.Communication.Bacnet
                         BacnetTagAddress tagAddress = BacnetTagAddress.Parse(request.Address);
                         if (!TryFindPropertyValue(properties, tagAddress, out BacnetPropertyValue propertyValue))
                             continue;
-                        object value = ConvertReadValues(propertyValue.value, request.DataType, request.ElementCount);
+                        object value = ConvertReadValues(propertyValue.value, request.DataType, request.ElementCount, request.ElementOffset);
                         Publish(PlcSubscriptionUpdate.FromSuccess(
                             request,
                             new PlcReadResult(0, request.DataType.ToString(), value)));

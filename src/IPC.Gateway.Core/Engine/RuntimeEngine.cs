@@ -106,7 +106,6 @@ namespace IPC.Runtime.Engine
         private const int UdpOfflineFailureThreshold = 3;
         private const int UdpRecoveryDebounceCount = 3;
         private const int UdpRecoveryDebounceMs = 3000;
-        private const int MinimumSubscriptionOperationTimeoutMs = 60000;
         private static readonly TimeSpan SchedulerTimeoutHealthWindow = TimeSpan.FromMinutes(5);
 
         private enum PlcOperationTimeoutKind
@@ -1054,8 +1053,7 @@ namespace IPC.Runtime.Engine
                     // Frequent notifications can keep every tag's fallback
                     // deadline in the future. A quarantined monitor must still
                     // be removed promptly when its fingerprint is invalidated.
-                    bool subscriptionRefreshPending = deviceState.Subscription?.IsActive == true &&
-                                                      string.IsNullOrEmpty(deviceState.SubscriptionFingerprint);
+                    bool subscriptionRefreshPending = NeedsSubscriptionWork(deviceState, now);
                     if (!deviceState.IsIsolated && !subscriptionRefreshPending && !HasDueReadableTags(device, now))
                         continue;
 
@@ -1562,7 +1560,7 @@ namespace IPC.Runtime.Engine
             }
 
             if (deviceState.Client != null &&
-                (deviceState.Client.IsConnected || IsUdpTransport(deviceState)))
+                deviceState.Client.IsConnected)
                 return (true, deviceState.Client);
 
             if (DateTime.UtcNow < deviceState.NextReconnectUtc)
@@ -1596,12 +1594,28 @@ namespace IPC.Runtime.Engine
 
                 if (deviceState.Client != null)
                 {
+                    InvalidateSubscriptionDispatcher(deviceState);
                     deviceState.DisposeSubscription();
                     DisposeClientAsync(deviceState.Client);
                 }
 
                 deviceState.Client = newClient;
                 deviceState.DeviceState = "Probing";
+                if (CanUseSubscription(newClient, device))
+                {
+                    lock (_syncRoot)
+                    {
+                        deviceState.SubscriptionUnavailable = false;
+                        deviceState.NextSubscriptionRetryUtc = DateTime.MinValue;
+                        deviceState.SubscriptionFingerprint = string.Empty;
+                        foreach (var entry in deviceState.ReadPlan.Entries)
+                        {
+                            entry.Runtime.LastSourceTimestampUtc = DateTime.MinValue;
+                            entry.Runtime.IgnoreQueuedBeforeUtc = DateTime.MinValue;
+                        }
+                        ResumeSubscriptionPolling(deviceState, DateTime.UtcNow);
+                    }
+                }
 
                 return (true, newClient);
             }
@@ -1609,6 +1623,7 @@ namespace IPC.Runtime.Engine
             {
                 if (deviceState.Client != null)
                 {
+                    InvalidateSubscriptionDispatcher(deviceState);
                     deviceState.DisposeSubscription();
                     DisposeClientAsync(deviceState.Client);
                     deviceState.Client = null;
@@ -2348,6 +2363,8 @@ namespace IPC.Runtime.Engine
                     IsCommunicationException(ex) ? PlcReadFailureScope.Transport :
                     ex is ArgumentException || ex is FormatException || ex is OverflowException || ex is NotSupportedException || LooksLikeTagLevelError(ex.Message)
                         ? PlcReadFailureScope.Tag : PlcReadFailureScope.Batch);
+                if (IsMultiMeter(client.Protocol) && client.IsConnected && ex is (TimeoutException or OperationCanceledException))
+                    failureScope = PlcReadFailureScope.Tag;
                 bool isCommunicationError = IsConnectionFailureScope(failureScope);
                 if (scheduled)
                 {
@@ -2427,9 +2444,17 @@ namespace IPC.Runtime.Engine
             lock (_syncRoot)
             {
                 if (runtimeGeneration != 0 && !IsCurrentGeneration(runtimeGeneration)) return false;
-                if (result.SourceTimestampUtc.HasValue
-                    ? result.SourceTimestampUtc.Value < compiledRead.Runtime.LastSourceTimestampUtc
-                    : sourceTimestampUtc.HasValue && IsOlderThanCurrentSnapshot(snapshot))
+                // Delayed pushes cannot roll the cache back. An explicit UA Read(maxAge=0)
+                // on the serialized device actor can establish a new clock baseline.
+                bool olderSource = result.SourceTimestampUtc.HasValue &&
+                    result.SourceTimestampUtc.Value < compiledRead.Runtime.LastSourceTimestampUtc;
+                if (olderSource && !sourceTimestampUtc.HasValue && device.Protocol == PlcProtocol.OpcUa)
+                {
+                    compiledRead.Runtime.IgnoreQueuedBeforeUtc = DateTime.UtcNow;
+                    olderSource = false;
+                }
+                if (result.SourceTimestampUtc.HasValue ? olderSource :
+                    sourceTimestampUtc.HasValue && IsOlderThanCurrentSnapshot(snapshot))
                 {
                     if (timing.HasValue) compiledRead.Runtime.LastPeriodicSampleValid = false;
                     PublishHistoricalRead(snapshot);
@@ -2444,7 +2469,16 @@ namespace IPC.Runtime.Engine
                     _acquisitionMetrics.RecordHealthyRefreshGapMs((observedUtc - compiledRead.Runtime.HealthyReadBaselineUtc).TotalMilliseconds);
                 deviceState.SuccessfulReads++;
                 if (compiledRead.Runtime.HasRecoveryWork)
+                {
                     deviceState.Diagnostics.RecordEvent("TagRecovered", tag.Id, compiledRead.Address, null);
+                    if (deviceState.Client != null && CanUseSubscription(deviceState.Client, device))
+                    {
+                        deviceState.SubscriptionFingerprint = string.Empty;
+                        deviceState.SubscriptionUnavailable = true;
+                        deviceState.NextSubscriptionRetryUtc = DateTime.MinValue;
+                        deviceState.NextPollUtc = DateTime.MinValue;
+                    }
+                }
                 compiledRead.Runtime.RecordSuccess();
                 deviceState.LastKnownGoodTagId = tag.Id ?? string.Empty;
                 if (recordDeviceSuccess) RecordDeviceCommunicationSuccess(deviceState);
@@ -2756,6 +2790,7 @@ namespace IPC.Runtime.Engine
             DeviceRuntimeState deviceState,
             Exception exception)
         {
+            if (exception is PlcProtocolException { FailureScope: PlcReadFailureScope.Session }) return true;
             if (!IsCommunicationException(exception))
                 return false;
 
@@ -2902,7 +2937,7 @@ namespace IPC.Runtime.Engine
             TagConfig tag,
             string valueText,
             CancellationToken cancellationToken,
-            Action? beforeDispatch = null, PlcHaWrite? writeFrame = null)
+            PlcWriteDelivery delivery, Action? beforeDispatch = null, PlcHaWrite? writeFrame = null)
         {
             DeviceConfig device = deviceState.Config;
             int elementOffset = Math.Max(0, tag.ElementOffset);
@@ -2913,6 +2948,7 @@ namespace IPC.Runtime.Engine
                     await ExecutePlcOperationAsync(deviceState,
                         token =>
                         {
+                            using var observed = delivery.Enter();
                             using var haScope = writeFrame?.Enter();
                             beforeDispatch?.Invoke();
                             return stringWriter.WriteStringAsync(ResolveTagAddress(device, tag), valueText,
@@ -2929,6 +2965,7 @@ namespace IPC.Runtime.Engine
                         deviceState,
                         token => PlcClientInvoker.InvokeSynchronousAsync(delegate
                         {
+                            using var observed = delivery.Enter();
                             using var haScope = writeFrame?.Enter();
                             beforeDispatch?.Invoke();
                             try
@@ -2953,12 +2990,14 @@ namespace IPC.Runtime.Engine
                 {
                     if (client is IAsyncPlcClient asyncClient && PlcClientInvoker.GetCapabilities(client).SupportsNativeAsync)
                     {
+                        using var observed = delivery.Enter();
                         using var haScope = writeFrame?.Enter();
                         beforeDispatch?.Invoke();
                         return asyncClient.WriteAsync(ResolveTagAddress(device, tag), tag.DataType, valueText, elementOffset, token);
                     }
                     return PlcClientInvoker.InvokeSynchronousAsync(() =>
                     {
+                        using var observed = delivery.Enter();
                         using var haScope = writeFrame?.Enter();
                         beforeDispatch?.Invoke();
                         client.Write(ResolveTagAddress(device, tag), tag.DataType, valueText, elementOffset);
@@ -3048,10 +3087,18 @@ namespace IPC.Runtime.Engine
             }
         }
 
+        private static bool NeedsSubscriptionWork(DeviceRuntimeState state, DateTime now)
+        {
+            if (state.SubscriptionUnavailable) return now >= state.NextSubscriptionRetryUtc;
+            var subscription = state.Subscription;
+            return subscription != null && (!subscription.IsActive || string.IsNullOrEmpty(state.SubscriptionFingerprint));
+        }
+
         private static bool IsDeviceDueUnsafe(DeviceRuntimeState deviceState, DateTime now)
         {
             if (deviceState.NextReconnectUtc != DateTime.MinValue && now < deviceState.NextReconnectUtc)
                 return false;
+            if (!deviceState.IsIsolated && NeedsSubscriptionWork(deviceState, now)) return true;
             if (deviceState.NextPollUtc != DateTime.MinValue && now < deviceState.NextPollUtc)
                 return false;
             return true;
@@ -3491,17 +3538,21 @@ namespace IPC.Runtime.Engine
             return GetDeviceOperationTimeoutMs(device);
         }
 
+        private static bool IsMultiMeter(PlcProtocol protocol) =>
+            protocol is PlcProtocol.Dlt6452007 or PlcProtocol.Cjt1882004 or PlcProtocol.Cjt1882018;
+
         private int GetBatchOperationTimeoutMs(DeviceConfig? device)
         {
-            int timeout = GetDeviceOperationTimeoutMs(device);
-            return ClampInterval(timeout, 100, 86400000);
+            // Meter drivers time individual stations, the outer budget covers the turn.
+            if (device != null && IsMultiMeter(device.Protocol)) return GetPollTimeoutMs();
+            return GetDeviceOperationTimeoutMs(device);
         }
 
         private int GetSubscriptionOperationTimeoutMs(DeviceConfig? device)
         {
-            int timeout = Math.Max(GetDeviceOperationTimeoutMs(device), GetPollTimeoutMs());
-            timeout = Math.Max(timeout, MinimumSubscriptionOperationTimeoutMs);
-            return ClampInterval(timeout, 100, 86400000);
+            // Keep part of the enclosing poll's time budget for a fallback read.
+            int pollTimeout = GetPollTimeoutMs();
+            return pollTimeout - Math.Min(GetDeviceOperationTimeoutMs(device), pollTimeout / 2);
         }
 
         private string CreateDeviceOperationTimeoutMessage(DeviceConfig? device, PlcOperationTimeoutKind timeoutKind)
@@ -3528,7 +3579,7 @@ namespace IPC.Runtime.Engine
             if (deviceState == null || deviceState.Config == null)
                 return;
 
-            if (deviceState.Subscription?.IsActive == true && string.IsNullOrEmpty(deviceState.SubscriptionFingerprint))
+            if (!deviceState.IsIsolated && NeedsSubscriptionWork(deviceState, now))
             {
                 deviceState.NextPollUtc = now;
                 return;
@@ -3551,6 +3602,8 @@ namespace IPC.Runtime.Engine
             if (next == DateTime.MinValue)
                 next = now.AddMilliseconds(GetEffectiveScanRateMs(deviceState.Config, null));
 
+            if (deviceState.SubscriptionUnavailable && deviceState.NextSubscriptionRetryUtc < next)
+                next = deviceState.NextSubscriptionRetryUtc;
             if (deviceState.NextReconnectUtc != DateTime.MinValue && deviceState.NextReconnectUtc > next)
                 next = deviceState.NextReconnectUtc;
 
@@ -4195,19 +4248,52 @@ namespace IPC.Runtime.Engine
             }
         }
 
+        private static string NormalizeWriteInput(PlcDataType type, string text)
+        {
+            bool array = PlcDataTypeHelper.IsArray(type);
+            PlcDataType scalar = array ? GetArrayElementDataType(type) : type;
+            bool bit = scalar is PlcDataType.Bool or PlcDataType.Coil or PlcDataType.DiscreteInput;
+            if (!array && !bit) return text;
+            string[] values;
+            if (array && text.TrimStart().StartsWith("[", StringComparison.Ordinal))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(text);
+                values = doc.RootElement.EnumerateArray().Select(element =>
+                    element.ValueKind is System.Text.Json.JsonValueKind.Number or
+                        System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
+                        ? element.GetRawText() : throw new FormatException("数组中只能包含数字或布尔值。")).ToArray();
+            }
+            else if (array)
+            {
+                if (text.Split(',', ';').Any(string.IsNullOrWhiteSpace))
+                    throw new FormatException("数组中不能包含空元素。");
+                values = SplitWriteValues(text);
+            }
+            else values = new[] { text.Trim() };
+            if (bit)
+            {
+                for (int i = 0; i < values.Length; i++)
+                {
+                    if (!IsValidBoolText(values[i])) throw new FormatException("布尔值无效。");
+                    values[i] = values[i].ToLowerInvariant() is "true" or "yes" or "on" or "1" ? "true" : "false";
+                }
+            }
+            return string.Join(",", values);
+        }
+
         private static string BuildWriteValueText(WriteTagRequest request, TagConfig tag)
         {
             if (tag.DataType == PlcDataType.String)
                 return !string.IsNullOrEmpty(request.ValueText) ? request.ValueText : request.Value?.ToString() ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(request.ValueText))
-                return UnscaleWriteValueText(request.ValueText, tag);
+                return UnscaleWriteValueText(NormalizeWriteInput(tag.DataType, request.ValueText), tag);
 
             object value = request.Value;
             if (value == null)
                 throw new ArgumentException("请输入写入值。");
 
             object? rawValue = TagValueScaler.Unscale(value, tag.Scaling);
-            return FormatWriteValue(rawValue);
+            return NormalizeWriteInput(tag.DataType, FormatWriteValue(rawValue));
         }
 
         private static string UnscaleWriteValueText(string valueText, TagConfig tag)
@@ -4287,7 +4373,26 @@ namespace IPC.Runtime.Engine
             return value.ToString() ?? string.Empty;
         }
 
-        public static bool TryValidateWriteValue(PlcDataType dataType, string valueText, int elementCount, out string errorMessage)
+        public static bool TryValidateWriteValue(PlcDataType dataType, string valueText, int elementCount, out string errorMessage) =>
+            TryPrepareWriteValue(dataType, valueText, elementCount, out _, out errorMessage);
+
+        public static bool TryPrepareWriteValue(PlcDataType dataType, string valueText, int elementCount,
+            out string normalized, out string errorMessage)
+        {
+            try
+            {
+                normalized = NormalizeWriteInput(dataType, valueText ?? string.Empty);
+                return ValidateNormalizedWrite(dataType, normalized, elementCount, out errorMessage);
+            }
+            catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or ArgumentException)
+            {
+                normalized = string.Empty;
+                errorMessage = ex.Message;
+                return false;
+            }
+        }
+
+        private static bool ValidateNormalizedWrite(PlcDataType dataType, string valueText, int elementCount, out string errorMessage)
         {
             errorMessage = string.Empty;
             if (dataType == PlcDataType.String) return true;

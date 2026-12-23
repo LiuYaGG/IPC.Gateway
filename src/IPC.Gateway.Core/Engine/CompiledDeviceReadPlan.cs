@@ -424,6 +424,7 @@ namespace IPC.Runtime.Engine
         public DateTime LastSuccessUtc { get; private set; }
         public DateTime LastFailureUtc { get; private set; }
         public DateTime LastSourceTimestampUtc { get; set; }
+        public DateTime IgnoreQueuedBeforeUtc { get; set; }
         public DateTime LastReadAttemptUtc { get; private set; }
         public DateTime FirstQueuedUtc { get; }
         // A timeout or an undecodable batch is not proof of an invalid tag.

@@ -205,10 +205,7 @@ internal sealed class AtlasOpenProtocolClient(AtlasOpenProtocolDriver driver, Pl
         var key = validation.NormalizedAddress;
         var group = GetGroup(key);
         if (data == null)
-        {
-            if (!latest.TryGetValue(group, out data))
-                return PlcBatchReadResult.FromFailure(request, UnavailableReason(group) ?? "等待控制器上报该类数据。", PlcReadFailureScope.Tag);
-        }
+            return PlcBatchReadResult.FromFailure(request, UnavailableReason(group) ?? "等待控制器上报该类数据。", PlcReadFailureScope.Tag);
         if (!data.Fields.TryGetValue(key[(key.LastIndexOf('.') + 1)..], out var value))
             return PlcBatchReadResult.FromFailure(request, "控制器未提供此字段，曲线数值需要配置采样编码并有换算系数。", PlcReadFailureScope.Tag);
         if (value is Array array)
@@ -236,7 +233,17 @@ internal sealed class AtlasOpenProtocolClient(AtlasOpenProtocolDriver driver, Pl
     {
         token.ThrowIfCancellationRequested();
         if (!IsConnected) throw new IOException(failure ?? "Open Protocol 未连接。");
-        return ValueTask.FromResult<IList<PlcBatchReadResult>>(requests.Select(r => Project(r, null)).ToArray());
+        // One read must never combine a previous tightening ID and a new torque.
+        // Snapshots are replaced, never mutated, so this shallow copy also pins absent groups.
+        var batch = latest.ToArray().ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        var results = new PlcBatchReadResult[requests.Count];
+        for (int i = 0; i < results.Length; i++)
+        {
+            var request = requests[i];
+            batch.TryGetValue(GetGroup(request.Address.Trim()), out var data);
+            results[i] = Project(request, data);
+        }
+        return ValueTask.FromResult<IList<PlcBatchReadResult>>(results);
     }
     public async ValueTask<IPlcSubscription> SubscribeAsync(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options,
         Func<PlcSubscriptionUpdate, ValueTask> onUpdate, CancellationToken token)

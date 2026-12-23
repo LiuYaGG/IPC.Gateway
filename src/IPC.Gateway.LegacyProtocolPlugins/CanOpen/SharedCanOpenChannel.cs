@@ -66,9 +66,9 @@ namespace IPC.Plc.Communication.CanOpen
             return GetChannel().ReadTpdo(pdoNumber, nodeId, maxAgeMilliseconds);
         }
 
-        public void WriteRpdo(int pdoNumber, int nodeId, int byteOffset, int? bitOffset, byte[] data, bool bitValue)
+        public void WriteRpdo(int pdoNumber, int nodeId, int start, int width, byte[] data)
         {
-            GetChannel().WriteRpdo(pdoNumber, nodeId, byteOffset, bitOffset, data, bitValue);
+            GetChannel().WriteRpdo(pdoNumber, nodeId, start, width, data);
         }
 
         public CanOpenHeartbeatState ReadHeartbeat(int nodeId, int timeoutMilliseconds)
@@ -166,15 +166,11 @@ namespace IPC.Plc.Communication.CanOpen
             return value;
         }
 
-        public void WriteRpdo(int pdoNumber, int nodeId, int byteOffset, int? bitOffset, byte[] data, bool bitValue)
+        public void WriteRpdo(int pdoNumber, int nodeId, int start, int width, byte[] data)
         {
             ValidatePdo(pdoNumber, nodeId);
-            if (byteOffset < 0 || bitOffset is < 0 or > 7)
-                throw new ArgumentOutOfRangeException(nameof(byteOffset));
-            int start = checked(byteOffset * 8 + bitOffset.GetValueOrDefault());
-            int width = bitOffset.HasValue ? 1 : checked(data.Length * 8);
-            if (width <= 0 || start > 64 - width)
-                throw new ArgumentOutOfRangeException(nameof(byteOffset));
+            if (start < 0 || width <= 0 || width > 64 || start > 64 - width || data.Length != (width + 7) / 8)
+                throw new ArgumentOutOfRangeException(nameof(width), "RPDO 写入范围超过 8 字节标准帧。");
 
             Execute(sdo =>
             {
@@ -192,7 +188,7 @@ namespace IPC.Plc.Communication.CanOpen
                 uint[] entries = new uint[size[0]];
                 for (int i = 0; i < entries.Length; i++)
                     entries[i] = ReadMappingWord(ReadEntry(map, (byte)(i + 1)));
-                byte[] frame = ComposeRpdo(entries, start, width, bitOffset.HasValue ? new[] { (byte)(bitValue ? 1 : 0) } : data, ReadEntry);
+                byte[] frame = ComposeRpdo(entries, start, width, data, ReadEntry);
                 _adapter.SendFrame(new CanFrame((int)(cobId & 0x7FF), frame));
                 return true;
             });

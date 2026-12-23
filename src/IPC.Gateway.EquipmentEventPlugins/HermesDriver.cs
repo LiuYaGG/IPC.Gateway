@@ -29,6 +29,7 @@ public sealed class HermesDriver() : EquipmentDriver("equipment.hermes-superviso
 
 internal sealed class HermesClient(PlcConnectionOptions options, HermesDriver driver) : EventClient(options, driver)
 {
+    protected override string InitialEventName => "SupervisoryServiceDescription";
     private TcpClient? tcp;
     private CancellationTokenSource? lifetime;
     private Task? receiveTask;

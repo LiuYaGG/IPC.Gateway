@@ -529,6 +529,11 @@ public static class GatewayConfigurationEndpoints
         try
         {
             T data = await action();
+            if (data is WriteTagResultDto { Success: true, OutcomeUnknown: true } sent)
+            {
+                await WriteConfigurationAuditAsync(context, "unknown", sent.ErrorMessage);
+                return Ok(data);
+            }
             if (data is WriteTagResultDto { Success: false, WriteExecution.Outcome: "Unknown" } uncertain)
             {
                 await WriteConfigurationAuditAsync(context, "unknown", uncertain.ErrorMessage);
@@ -540,7 +545,10 @@ public static class GatewayConfigurationEndpoints
                 int status = failed.ErrorMessage is "HA_NO_QUORUM" or "HA_MEMBER_UNAVAILABLE" or "HA_WRITE_JOURNAL_UNAVAILABLE" ? 503 : 409;
                 return Results.Json(new { success = false, errorCode = failed.ErrorMessage, errorMessage = failed.ErrorMessage, data = failed }, statusCode: status);
             }
-            await WriteConfigurationAuditAsync(context, "success", string.Empty);
+            if (data is WriteTagResultDto { Success: false } rejected)
+                await WriteConfigurationAuditAsync(context, rejected.OutcomeUnknown ? "unknown" : "failed", rejected.ErrorMessage);
+            else
+                await WriteConfigurationAuditAsync(context, "success", string.Empty);
             return Ok(data);
         }
         catch (ArgumentException ex)

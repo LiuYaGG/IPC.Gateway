@@ -173,11 +173,11 @@ namespace IPC.Plc.Communication.Core
         {
             return new PlcClientCapabilities
             {
-                AsyncKind = PlcClientAsyncKind.DedicatedThread,
+                AsyncKind = PlcClientAsyncKind.NativeIo,
                 PreferredReadMode = PlcPreferredReadMode.Subscription,
                 SupportsRead = true,
                 SupportsWrite = true,
-                SupportsNativeAsync = false,
+                SupportsNativeAsync = true,
                 SupportsBatchRead = true,
                 SupportsSubscription = true,
                 SupportsAddressValidation = true,

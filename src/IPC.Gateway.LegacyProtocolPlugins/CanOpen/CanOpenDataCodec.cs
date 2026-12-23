@@ -214,15 +214,43 @@ namespace IPC.Plc.Communication.CanOpen
 
         private static bool ParseBoolean(string text)
         {
-            if (string.Equals(text, "true", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(text, "on", StringComparison.OrdinalIgnoreCase))
+            string value = (text ?? string.Empty).Trim();
+            if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("on", StringComparison.OrdinalIgnoreCase) || value.Equals("yes", StringComparison.OrdinalIgnoreCase))
                 return true;
-            if (string.Equals(text, "false", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(text, "off", StringComparison.OrdinalIgnoreCase))
+            if (value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("off", StringComparison.OrdinalIgnoreCase) || value.Equals("no", StringComparison.OrdinalIgnoreCase))
                 return false;
+            throw new FormatException("CANopen 布尔值应使用 true/false、1/0、on/off 或 yes/no。");
+        }
 
-            double number;
-            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && Math.Abs(number) > double.Epsilon;
+        internal static byte[] EncodeRpdo(PlcDataType type, string text, bool packedBits, out int width)
+        {
+            if (packedBits && type != PlcDataType.Bool && type != PlcDataType.BoolArray)
+                throw new NotSupportedException("带位偏移的 PDO 地址只支持 Bool 或 BoolArray。");
+            string[] items = PlcDataTypeHelper.IsArray(type)
+                ? (text ?? string.Empty).Split(new[] { ',', ';', '\r', '\n', '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                : new[] { text };
+            int stride = packedBits ? 1 : checked(GetScalarByteCount(type) * 8);
+            width = checked(items.Length * stride);
+            if (width <= 0 || width > 64)
+                throw new ArgumentOutOfRangeException(nameof(text), "RPDO 写入长度必须为 1 至 64 位。");
+
+            byte[] data = new byte[(width + 7) / 8];
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (packedBits)
+                {
+                    if (ParseBoolean(items[i]))
+                        data[i / 8] |= (byte)(1 << (i % 8));
+                }
+                else
+                {
+                    byte[] scalar = Encode(ToScalarType(type), items[i]);
+                    Buffer.BlockCopy(scalar, 0, data, i * scalar.Length, scalar.Length);
+                }
+            }
+            return data;
         }
     }
 }

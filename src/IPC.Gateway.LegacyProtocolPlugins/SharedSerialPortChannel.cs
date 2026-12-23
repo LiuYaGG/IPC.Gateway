@@ -13,9 +13,20 @@ namespace IPC.Gateway.LegacyProtocolPlugins
     {
         private SharedSerialPortChannel? _channel;
 
-        internal SharedSerialPortLease(SharedSerialPortChannel channel)
+        private readonly int _timeoutMilliseconds;
+
+        internal SharedSerialPortLease(SharedSerialPortChannel channel, int timeoutMilliseconds)
         {
             _channel = channel;
+            _timeoutMilliseconds = timeoutMilliseconds > 0 ? timeoutMilliseconds : 3000;
+        }
+
+        // Caller owns SyncRoot until the complete request/response finishes.
+        public void ApplyTimeout()
+        {
+            var port = Port;
+            if (port.ReadTimeout != _timeoutMilliseconds) port.ReadTimeout = _timeoutMilliseconds;
+            if (port.WriteTimeout != _timeoutMilliseconds) port.WriteTimeout = _timeoutMilliseconds;
         }
 
         public SerialPort Port => GetChannel().Port;
@@ -95,7 +106,7 @@ namespace IPC.Gateway.LegacyProtocolPlugins
                 }
 
                 channel.ReferenceCount++;
-                return new SharedSerialPortLease(channel);
+                return new SharedSerialPortLease(channel, options.TimeoutMilliseconds);
             }
         }
 

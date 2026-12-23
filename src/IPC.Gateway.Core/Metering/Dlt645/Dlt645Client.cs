@@ -179,7 +179,7 @@ namespace IPC.Plc.Communication.Metering.Dlt645
                 await stream.WriteAsync(request, timeout.Token).ConfigureAwait(false);
                 while (true)
                 {
-                    byte[] response = await ReadResponseAsync(stream, timeout.Token).ConfigureAwait(false);
+                    byte[] response = await ReadResponseAsync(lease, timeout.Token).ConfigureAwait(false);
                     if (Dlt645Frame.MatchesRequest(response, address))
                         return Dlt645Frame.ExtractReadData(response, address);
                 }
@@ -226,7 +226,7 @@ namespace IPC.Plc.Communication.Metering.Dlt645
         }
 
         private async ValueTask<byte[]> ReadResponseAsync(
-            NetworkStream stream,
+            SharedTransparentTcpLease lease,
             CancellationToken cancellationToken)
         {
             byte[] one = new byte[1];
@@ -236,34 +236,17 @@ namespace IPC.Plc.Communication.Metering.Dlt645
                 cancellationToken.ThrowIfCancellationRequested();
                 if (DateTime.UtcNow > deadline)
                     throw new TimeoutException("DLT645-2007 read timed out while waiting for frame start.");
-                await ReadExactAsync(stream, one, 0, 1, cancellationToken).ConfigureAwait(false);
+                await lease.ReadExactAsync(one, 0, 1, cancellationToken).ConfigureAwait(false);
             }
             while (one[0] != 0x68);
 
             byte[] header = new byte[10];
             header[0] = 0x68;
-            await ReadExactAsync(stream, header, 1, 9, cancellationToken).ConfigureAwait(false);
+            await lease.ReadExactAsync(header, 1, 9, cancellationToken).ConfigureAwait(false);
             byte[] frame = new byte[12 + header[9]];
             Buffer.BlockCopy(header, 0, frame, 0, header.Length);
-            await ReadExactAsync(stream, frame, header.Length, frame.Length - header.Length, cancellationToken).ConfigureAwait(false);
+            await lease.ReadExactAsync(frame, header.Length, frame.Length - header.Length, cancellationToken).ConfigureAwait(false);
             return frame;
-        }
-
-        private static async ValueTask ReadExactAsync(
-            NetworkStream stream,
-            byte[] buffer,
-            int offset,
-            int count,
-            CancellationToken cancellationToken)
-        {
-            while (count > 0)
-            {
-                int read = await stream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
-                if (read <= 0)
-                    throw new IOException("DLT645-2007 transparent TCP connection was closed.");
-                offset += read;
-                count -= read;
-            }
         }
 
         private void EnsureConnected()

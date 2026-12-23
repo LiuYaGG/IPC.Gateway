@@ -23,11 +23,11 @@ namespace IPC.Plc.Communication.ModbusRtu
 
         public bool IsOpen => _channel?.IsOpen == true;
 
-        public NModbusMasterAdapter CreateAdapter(byte unitId)
+        public NModbusMasterAdapter CreateAdapter(byte unitId, int timeoutMilliseconds)
         {
             SharedModbusSerialChannel channel = _channel
                 ?? throw new ObjectDisposedException(nameof(SharedModbusSerialChannelLease));
-            return channel.CreateAdapter(unitId);
+            return channel.CreateAdapter(unitId, timeoutMilliseconds);
         }
 
         public void Dispose()
@@ -64,7 +64,7 @@ namespace IPC.Plc.Communication.ModbusRtu
             try
             {
                 _port.Open();
-                SerialPortAdapter resource = new SerialPortAdapter(_port);
+                var resource = new ModbusWriteTrackingStream(new SerialPortAdapter(_port));
                 ModbusFactory factory = new ModbusFactory();
                 _master = protocol == PlcProtocol.ModbusAscii
                     ? factory.CreateAsciiMaster(resource)
@@ -85,12 +85,12 @@ namespace IPC.Plc.Communication.ModbusRtu
         public int ReferenceCount { get; set; }
         public bool IsOpen => _port.IsOpen;
 
-        public NModbusMasterAdapter CreateAdapter(byte unitId)
+        public NModbusMasterAdapter CreateAdapter(byte unitId, int timeoutMilliseconds)
         {
             return NModbusMasterAdapter.CreateShared(
                 _master,
                 unitId,
-                TimeoutMilliseconds,
+                timeoutMilliseconds,
                 _operationLock);
         }
 

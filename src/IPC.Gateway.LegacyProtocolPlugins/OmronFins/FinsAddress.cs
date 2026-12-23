@@ -54,13 +54,13 @@ namespace IPC.Plc.Communication.OmronFins
             if (Area.BitAddressUsesWordIndex)
                 return new FinsAddress(Area, checked(WordAddress + bitOffset), 0);
 
-            int absoluteBit = (HasBitIndex ? BitIndex : 0) + bitOffset;
+            int absoluteBit = checked((HasBitIndex ? BitIndex : 0) + bitOffset);
             return new FinsAddress(Area, WordAddress + absoluteBit / 16, absoluteBit % 16);
         }
 
         public FinsAddress OffsetWords(int wordOffset)
         {
-            return new FinsAddress(Area, WordAddress + wordOffset, BitIndex);
+            return new FinsAddress(Area, checked(WordAddress + wordOffset), BitIndex);
         }
 
         public static FinsAddress Parse(string text, PlcDataType dataType)

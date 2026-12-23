@@ -51,3 +51,19 @@ internal sealed class ModbusDiagnosticStream(IStreamResource inner, Action<strin
         _expected = 6;
     }
 }
+
+/// <summary>Marks a Modbus request only after the actual stream Write has completed.</summary>
+public sealed class ModbusWriteTrackingStream(IStreamResource inner) : IStreamResource
+{
+    public int InfiniteTimeout => inner.InfiniteTimeout;
+    public int ReadTimeout { get => inner.ReadTimeout; set => inner.ReadTimeout = value; }
+    public int WriteTimeout { get => inner.WriteTimeout; set => inner.WriteTimeout = value; }
+    public void DiscardInBuffer() => inner.DiscardInBuffer();
+    public void Dispose() => inner.Dispose();
+    public int Read(byte[] data, int offset, int count) => inner.Read(data, offset, count);
+    public void Write(byte[] data, int offset, int count)
+    {
+        inner.Write(data, offset, count);
+        IPC.Plc.Communication.Core.PlcWriteDelivery.Transmitted();
+    }
+}

@@ -132,7 +132,7 @@ namespace IPC.Plc.Communication.Core
                         InGroup(Switch("driverOptions.mqttUseTls", "启用 TLS", "false"), "Broker 安全"),
                         InGroup(Switch("driverOptions.mqttAllowUntrustedCertificates", "允许不受信任证书", "false"), "Broker 安全"),
                         InGroup(Select("driverOptions.mqttQos", "写入 QoS", "0", new[] { "0", "1", "2" }, false), "MQTT 写入"),
-                        InGroup(Number("driverOptions.mqttMaxValueAgeSeconds", "值最大有效期", "0", 0, 86400, "秒"), "缓存")
+                        InGroup(Number("driverOptions.mqttMaxValueAgeSeconds", "值最大有效期", "60", 0, 86400, "秒"), "缓存")
                     }, "Tcp", false);
                 case PlcProtocol.Dnp3:
                     return Network("127.0.0.1", "20000", false, new[]
@@ -264,6 +264,7 @@ namespace IPC.Plc.Communication.Core
                             "Sign",
                             "SignAndEncrypt"
                         }, false),
+                        Number("opcUaQueueSize", "订阅队列长度", "16", 1, 1024, string.Empty),
                         Switch("opcUaAutoTrustServerCertificate", "自动信任证书", "false")
                     };
                 case PlcProtocol.OpcDa:

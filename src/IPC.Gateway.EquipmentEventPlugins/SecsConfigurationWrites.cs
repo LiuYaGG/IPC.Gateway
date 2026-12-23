@@ -103,23 +103,33 @@ internal sealed partial class SecsClient
         try
         {
             bool array = PlcDataTypeHelper.IsArray(type);
-            JsonElement json = array ? JsonSerializer.Deserialize<JsonElement>(text) : JsonSerializer.SerializeToElement(text);
+            // PlcTag serializes typed arrays as invariant CSV. Direct calls also accept JSON.
+            JsonElement json = !array ? JsonSerializer.SerializeToElement(text)
+                : text.TrimStart().StartsWith("[", StringComparison.Ordinal)
+                    ? JsonSerializer.Deserialize<JsonElement>(text)
+                    : JsonSerializer.SerializeToElement(text.Split(',').Select(part => part.Trim()).ToArray());
             if (array && (json.ValueKind != JsonValueKind.Array || json.GetArrayLength() is < 1 or > 4096))
                 throw new PlcTagException("常量数组应包含 1 至 4096 个元素。");
             var parsed = new EventSample(json, DateTime.UtcNow).Read("", type, array ? json.GetArrayLength() : 1, 0).Value;
+            // The CLR allows signed and unsigned arrays of the same width to match
+            // each other's type patterns. Preserve the configured SECS item format.
             return parsed switch
             {
                 bool n => Boolean(n), bool[] n => Boolean(n),
                 byte n when type == PlcDataType.Byte => B(n), byte[] n when type == PlcDataType.ByteArray => B(n),
-                byte n => U1(n), byte[] n => U1(n), sbyte n => I1(n), sbyte[] n => I1(n),
-                ushort n => U2(n), ushort[] n => U2(n), short n => I2(n), short[] n => I2(n),
-                uint n => U4(n), uint[] n => U4(n), int n => I4(n), int[] n => I4(n),
-                ulong n => U8(n), ulong[] n => U8(n), long n => I8(n), long[] n => I8(n),
+                byte n => U1(n), byte[] n when type == PlcDataType.UInt8Array => U1(n),
+                sbyte n => I1(n), sbyte[] n => I1(n),
+                ushort n => U2(n), ushort[] n when type == PlcDataType.UInt16Array => U2(n),
+                short n => I2(n), short[] n => I2(n),
+                uint n => U4(n), uint[] n when type == PlcDataType.UInt32Array => U4(n),
+                int n => I4(n), int[] n => I4(n),
+                ulong n => U8(n), ulong[] n when type == PlcDataType.UInt64Array => U8(n),
+                long n => I8(n), long[] n => I8(n),
                 float n when float.IsFinite(n) => F4(n), float[] n when n.All(float.IsFinite) => F4(n),
                 double n when double.IsFinite(n) => F8(n), double[] n when n.All(double.IsFinite) => F8(n),
                 _ => throw new PlcTagException("设备常量的数据类型或数值无效。")
             };
         }
-        catch (JsonException) { throw new PlcTagException("设备常量数组需使用 JSON 数组。"); }
+        catch (JsonException) { throw new PlcTagException("设备常量数组需使用逗号分隔的数值或 JSON 数组。"); }
     }
 }

@@ -13,7 +13,8 @@ namespace IPC.Plc.Communication.Mqtt
         public bool UseTls { get; private set; }
         public bool AllowUntrustedCertificates { get; private set; }
         public int Qos { get; private set; }
-        public int MaxValueAgeSeconds { get; private set; }
+        // An explicit zero retains change-only values without expiry.
+        public int MaxValueAgeSeconds { get; private set; } = 60;
 
         public static MqttSouthboundOptions Parse(PlcConnectionOptions connection)
         {

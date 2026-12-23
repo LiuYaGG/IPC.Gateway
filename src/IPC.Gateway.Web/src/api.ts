@@ -909,6 +909,7 @@ export interface PlcConnection {
   opcUaSecurityPolicy: string;
   opcUaMessageSecurityMode: string;
   opcUaAutoTrustServerCertificate: boolean;
+  opcUaQueueSize: number;
   opcDaServerProgId: string;
   opcDaGroupName: string;
   driverId: string;
@@ -1391,6 +1392,7 @@ export interface WriteTagCommand {
 }
 
 export interface WriteTagResult {
+  outcomeUnknown?: boolean;
   writeExecution?: PlcWriteExecution
   success: boolean;
   channelId: string;

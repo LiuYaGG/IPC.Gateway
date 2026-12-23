@@ -242,11 +242,12 @@ namespace IPC.Plc.Communication.Cip
             EnsureImplicitConnected();
             lock (_ioSync)
             {
-                byte[] target = _ioClient!.O_T_IOData ?? Array.Empty<byte>();
+                EEIPClient client = _ioClient!;
+                byte[] target = SnapshotOutput(client);
                 int start = checked(_driverOptions.OutputDataOffset + ioAddress.ByteOffset + elementOffset);
                 EnsureRange(target, start, encoded.Length);
                 Buffer.BlockCopy(encoded, 0, target, start, encoded.Length);
-                _ioClient.O_T_IOData = target;
+                client.O_T_IOData = target;
             }
         }
 
@@ -281,11 +282,9 @@ namespace IPC.Plc.Communication.Cip
             EnsureImplicitConnected();
             EEIPClient client = _ioClient!;
 
-            byte[] source = address.Direction == EtherNetIpIoDirection.Input
-                ? client.T_O_IOData ?? Array.Empty<byte>()
-                : client.O_T_IOData ?? Array.Empty<byte>();
-            byte[] snapshot = new byte[source.Length];
-            Buffer.BlockCopy(source, 0, snapshot, 0, source.Length);
+            byte[] snapshot = address.Direction == EtherNetIpIoDirection.Input
+                ? (byte[])(client.T_O_IOData ?? Array.Empty<byte>()).Clone()
+                : SnapshotOutput(client);
 
             int baseOffset = address.Direction == EtherNetIpIoDirection.Input
                 ? _driverOptions.InputDataOffset
@@ -295,28 +294,41 @@ namespace IPC.Plc.Communication.Cip
             return new PlcReadResult(typeCode, CipTypeCodes.ToName(typeCode), value);
         }
 
+        private static byte[] SnapshotOutput(EEIPClient client)
+        {
+            // EEIP 的缓存容量可能大于实际协商的输出长度。先在有效范围的副本上完成校验和修改。
+            byte[] data = client.O_T_IOData ?? Array.Empty<byte>();
+            return data.AsSpan(0, Math.Min(data.Length, (int)client.O_T_Length)).ToArray();
+        }
+
         private void WriteIo(EtherNetIpIoAddress address, PlcDataType dataType, string valueText, int elementOffset)
         {
             if (dataType == PlcDataType.String)
                 throw new ArgumentException("周期 I/O 字符串写入必须提供标签配置的长度，请使用 WriteStringAsync。");
             if (address.Direction != EtherNetIpIoDirection.Output)
                 throw new NotSupportedException("EtherNet/IP Input 周期数据为只读；写入请使用 Output 地址。");
+            if (elementOffset < 0)
+                throw new ArgumentOutOfRangeException(nameof(elementOffset));
 
             EnsureImplicitConnected();
             lock (_ioSync)
             {
-                byte[] target = _ioClient!.O_T_IOData ?? Array.Empty<byte>();
+                EEIPClient client = _ioClient!;
+                byte[] target = SnapshotOutput(client);
                 int baseOffset = checked(_driverOptions.OutputDataOffset + address.ByteOffset);
                 if (address.BitOffset.HasValue)
                 {
                     if (dataType != PlcDataType.Bool && dataType != PlcDataType.BoolArray)
                         throw new NotSupportedException("带位偏移的周期 I/O 写入只支持 Bool 或 BoolArray。");
                     bool[] values = dataType == PlcDataType.Bool
-                        ? new[] { ParseBoolean(valueText) }
+                        ? new[] { CipDataCodec.ParseBool(valueText) }
                         : ParseBooleanArray(valueText);
+                    int first = checked(address.BitOffset.Value + elementOffset);
+                    if ((long)baseOffset * 8 + first + values.Length > (long)target.Length * 8)
+                        throw new ArgumentOutOfRangeException(nameof(elementOffset), "周期 I/O 位写入超过已配置的输出范围。");
                     for (int i = 0; i < values.Length; i++)
                     {
-                        int bitIndex = checked(address.BitOffset.Value + elementOffset + i);
+                        int bitIndex = checked(first + i);
                         int byteIndex = checked(baseOffset + bitIndex / 8);
                         EnsureRange(target, byteIndex, 1);
                         byte mask = (byte)(1 << (bitIndex % 8));
@@ -324,7 +336,7 @@ namespace IPC.Plc.Communication.Cip
                             ? (byte)(target[byteIndex] | mask)
                             : (byte)(target[byteIndex] & ~mask);
                     }
-                    _ioClient.O_T_IOData = target;
+                    client.O_T_IOData = target;
                     return;
                 }
 
@@ -333,7 +345,7 @@ namespace IPC.Plc.Communication.Cip
                 int byteIndexWithOffset = checked(baseOffset + elementOffset * elementSize);
                 EnsureRange(target, byteIndexWithOffset, encoded.Length);
                 Buffer.BlockCopy(encoded, 0, target, byteIndexWithOffset, encoded.Length);
-                _ioClient.O_T_IOData = target;
+                client.O_T_IOData = target;
             }
         }
 
@@ -402,25 +414,12 @@ namespace IPC.Plc.Communication.Cip
                 throw new InvalidOperationException("周期 I/O 数据长度不足，请检查 Assembly 长度和数据偏移配置。");
         }
 
-        private static bool ParseBoolean(string value)
-        {
-            string text = (value ?? string.Empty).Trim();
-            return text.Equals("1", StringComparison.OrdinalIgnoreCase) ||
-                   text.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-                   text.Equals("on", StringComparison.OrdinalIgnoreCase);
-        }
-
         private static bool[] ParseBooleanArray(string value)
         {
-            string[] items = (value ?? string.Empty).Split(
-                new[] { ',', ';' },
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string[] items = CipDataCodec.SplitValues(value);
             if (items.Length == 0)
-                return new[] { false };
-            bool[] values = new bool[items.Length];
-            for (int i = 0; i < items.Length; i++)
-                values[i] = ParseBoolean(items[i]);
-            return values;
+                throw new FormatException("EtherNet/IP 布尔数组不能为空。");
+            return Array.ConvertAll(items, CipDataCodec.ParseBool);
         }
 
         private void EnsureImplicitConnected()

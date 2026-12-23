@@ -39,7 +39,7 @@ namespace IPC.Plc.Communication.OpcUa
     
     
     
-    public sealed class OpcUaClient : IPlcClient, IPlcBatchReadClient, IAsyncPlcClient, IAsyncPlcBatchReadClient, IAsyncPlcSubscriptionClient
+    public sealed class OpcUaClient : IPlcStringWriter, IPlcClient, IPlcBatchReadClient, IAsyncPlcClient, IAsyncPlcBatchReadClient, IAsyncPlcSubscriptionClient
     {
         private const int DefaultMaxNodesPerBatchRead = 128;
 
@@ -57,7 +57,11 @@ namespace IPC.Plc.Communication.OpcUa
 
         public bool IsConnected
         {
-            get { return _connected && _session != null && _session.Connected; }
+            get
+            {
+                ISession session = _session;
+                return _connected && session != null && session.Connected && !session.KeepAliveStopped;
+            }
         }
 
         public PlcProtocol Protocol
@@ -208,7 +212,7 @@ namespace IPC.Plc.Communication.OpcUa
             }
         }
 
-        public ValueTask<IPlcSubscription> SubscribeAsync(
+        public async ValueTask<IPlcSubscription> SubscribeAsync(
             IList<PlcSubscriptionRequest> requests,
             PlcSubscriptionOptions options,
             Func<PlcSubscriptionUpdate, ValueTask> onUpdate,
@@ -221,14 +225,21 @@ namespace IPC.Plc.Communication.OpcUa
             if (onUpdate == null)
                 throw new ArgumentNullException("onUpdate");
 
-            return RunSynchronousAsync<IPlcSubscription>(() =>
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureConnected();
+            var subscription = new OpcUaSubscription(this, onUpdate);
+            try
             {
-                EnsureConnected();
-                OpcUaSubscription subscription = new OpcUaSubscription(this, onUpdate);
-                subscription.Update(requests, options);
-                _subscriptions.Add(subscription);
+                await subscription.UpdateAsync(requests, options, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (requests.Count != 0) _subscriptions.Add(subscription);
                 return subscription;
-            }, cancellationToken);
+            }
+            catch
+            {
+                subscription.Dispose();
+                throw;
+            }
         }
 
         private ReadValueId CreateReadNode(string address, PlcDataType type, int count, int offset)
@@ -244,7 +255,7 @@ namespace IPC.Plc.Communication.OpcUa
         private static string GetIndexRange(PlcDataType type, int count, int offset)
         {
             if (offset < 0 || count < 1) throw new ArgumentOutOfRangeException(nameof(offset));
-            if (!PlcDataTypeHelper.IsArray(type) && offset == 0) return null;
+            if (!PlcDataTypeHelper.IsArray(type) && type != PlcDataType.String && offset == 0) return null;
             int last = checked(offset + (PlcDataTypeHelper.IsArray(type) || type == PlcDataType.String ? count - 1 : 0));
             return offset == last ? offset.ToString(CultureInfo.InvariantCulture)
                 : FormattableString.Invariant($"{offset}:{last}");
@@ -257,6 +268,8 @@ namespace IPC.Plc.Communication.OpcUa
             if (offset > 0 && !PlcDataTypeHelper.IsArray(type) && raw is Array array && array.Length == 1)
                 raw = array.GetValue(0);
             if (raw == null) throw new PlcTagException("OPC UA node returned no value: " + address);
+            if (type == PlcDataType.String && raw is string text && text.Length > count)
+                throw new PlcTagException("OPC UA server returned more characters than the requested range: " + address);
             if (PlcDataTypeHelper.IsArray(type) && (raw is not IList list || list.Count != count))
                 throw new PlcTagException("OPC UA array result length differs from the requested range: " + address);
             return new PlcReadResult(0, type.ToString(), ConvertForRead(raw, type, count))
@@ -271,10 +284,17 @@ namespace IPC.Plc.Communication.OpcUa
 
         private async ValueTask<IList<DataValue>> ReadNodesAsync(ReadValueIdCollection nodes, CancellationToken token)
         {
-            ReadResponse response = await _session.ReadAsync(null, 0, TimestampsToReturn.Both, nodes, token).ConfigureAwait(false);
-            ClientBase.ValidateResponse(response.Results, nodes);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, nodes);
-            return response.Results;
+            try
+            {
+                ReadResponse response = await _session.ReadAsync(null, 0, TimestampsToReturn.Both, nodes, token).ConfigureAwait(false);
+                ClientBase.ValidateResponse(response.Results, nodes);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, nodes);
+                return response.Results;
+            }
+            catch (ServiceResultException ex) when (ClassifyStatus(ex.StatusCode) != PlcReadFailureScope.Tag)
+            {
+                throw new PlcProtocolException(ClassifyStatus(ex.StatusCode), ex.Message, ex.StatusCode.ToString(), ex);
+            }
         }
 
         private bool IsSessionStillConnected()
@@ -361,46 +381,72 @@ namespace IPC.Plc.Communication.OpcUa
         }
 
         public void Write(string address, PlcDataType dataType, string valueText, int elementOffset)
+            => WriteAsync(address, dataType, valueText, elementOffset, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+        public ValueTask WriteStringAsync(string address, string value, int capacity, int elementOffset, CancellationToken token)
         {
+            if (string.IsNullOrEmpty(value) || value.Length > capacity)
+                throw new PlcTagException($"OPC UA 字符串范围写入长度必须为 1 到 {capacity}，已取消写入。");
+            return WriteAsync(address, PlcDataType.String, value, elementOffset, token);
+        }
+
+        public async ValueTask WriteAsync(string address, PlcDataType dataType, string valueText, int elementOffset,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             EnsureConnected();
-            string nodeId = address;
+            NodeId node = ResolveNodeId(address);
             object value = ParseValue(dataType, valueText);
-            WriteValueCollection nodesToWrite = new WriteValueCollection
+            int count = value is Array array ? array.Length : value is string text ? text.Length : 1;
+            Variant variant = CreateWriteVariant(dataType, value, elementOffset);
+            if (variant.Value is byte[])
+            {
+                // byte[] represents both ByteString and Byte[]. Resolve the declared type
+                // before dispatch instead of retrying a potentially executed write.
+                var metadata = await ReadNodesAsync(new ReadValueIdCollection
+                {
+                    new ReadValueId { NodeId = node, AttributeId = Attributes.DataType }
+                }, cancellationToken).ConfigureAwait(false);
+                EnsureGoodStatus(metadata[0], address);
+                if (!StatusCode.IsGood(metadata[0].StatusCode) || metadata[0].Value is not NodeId declaredType)
+                    throw new PlcTagException("OPC UA node data type is unavailable: " + address);
+                if (Equals(declaredType, DataTypeIds.ByteString))
+                    variant = new Variant(variant.Value, new TypeInfo(BuiltInType.ByteString, ValueRanks.Scalar));
+            }
+            var nodes = new WriteValueCollection
             {
                 new WriteValue
                 {
-                    NodeId = ResolveNodeId(nodeId),
-                    IndexRange = GetIndexRange(dataType, value is Array array ? array.Length : value is string text ? Math.Max(1, text.Length) : 1, elementOffset),
-                    AttributeId = Attributes.Value,
-                    Value = new DataValue(CreateWriteVariant(dataType, value, elementOffset))
+                    NodeId = node, AttributeId = Attributes.Value,
+                    IndexRange = GetIndexRange(dataType, count, elementOffset),
+                    Value = new DataValue(variant)
                 }
             };
-
-            WriteResponse response = _session.WriteAsync(null, nodesToWrite, CancellationToken.None)
-                .GetAwaiter()
-                .GetResult();
-            ClientBase.ValidateResponse(response.Results, nodesToWrite);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, nodesToWrite);
-            if (response.Results.Count == 0 || StatusCode.IsBad(response.Results[0]))
+            cancellationToken.ThrowIfCancellationRequested();
+            WriteResponse response;
+            try
             {
-                StatusCode status = response.Results.Count == 0
-                    ? StatusCodes.BadUnexpectedError
-                    : response.Results[0];
-                throw new PlcProtocolException(
-                    ClassifyStatus(status),
-                    "OPC UA write failed for " + nodeId + ": " + status,
-                    status.ToString());
+                response = await _session.WriteAsync(null, nodes, cancellationToken).ConfigureAwait(false);
+                ClientBase.ValidateResponse(response.Results, nodes);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, nodes);
+                if (response.Results.Count != 1) throw new InvalidOperationException("Missing OPC UA write result.");
             }
-        }
-
-        public ValueTask WriteAsync(
-            string address,
-            PlcDataType dataType,
-            string valueText,
-            int elementOffset,
-            CancellationToken cancellationToken)
-        {
-            return RunSynchronousAsync(() => Write(address, dataType, valueText, elementOffset), cancellationToken);
+            catch (ServiceResultException ex) when (ClassifyStatus(ex.StatusCode) != PlcReadFailureScope.Transport)
+            {
+                throw new PlcProtocolException(ClassifyStatus(ex.StatusCode), ex.Message, ex.StatusCode.ToString(), ex);
+            }
+            catch (Exception ex)
+            {
+                // The SDK exposes no transmission acknowledgement. A pending task may
+                // still be waiting for a channel when cancellation or timeout occurs.
+                throw new PlcProtocolException(PlcReadFailureScope.Transport, "OPC UA 写入未确认。" + ex.Message,
+                    "WRITE_UNKNOWN", ex);
+            }
+            StatusCode status = response.Results[0];
+            if (StatusCode.IsUncertain(status) || status.Code == StatusCodes.GoodCompletesAsynchronously)
+                throw new PlcProtocolException(PlcReadFailureScope.Tag, "OPC UA 写入未确认: " + status, "WRITE_UNKNOWN");
+            if (!StatusCode.IsGood(status))
+                throw new PlcProtocolException(ClassifyStatus(status), "OPC UA write failed for " + address + ": " + status, status.ToString());
         }
 
         public void Dispose()
@@ -450,11 +496,6 @@ namespace IPC.Plc.Communication.OpcUa
         }
 
         private static ValueTask RunSynchronousAsync(Action action, CancellationToken cancellationToken)
-        {
-            return PlcClientInvoker.InvokeSynchronousAsync(action, cancellationToken);
-        }
-
-        private static ValueTask<T> RunSynchronousAsync<T>(Func<T> action, CancellationToken cancellationToken)
         {
             return PlcClientInvoker.InvokeSynchronousAsync(action, cancellationToken);
         }
@@ -573,20 +614,21 @@ namespace IPC.Plc.Communication.OpcUa
             StatusCode status = value == null ? StatusCodes.BadNoData : value.StatusCode;
             if (StatusCode.IsBad(status))
                 throw new PlcProtocolException(
-                    PlcReadFailureScope.Tag,
+                    ClassifyStatus(status),
                     "OPC UA 读取失败 " + nodeId + ": " + status,
                     status.ToString());
         }
 
         private static PlcReadFailureScope ClassifyStatus(StatusCode statusCode)
         {
-            uint code = statusCode.Code;
+            uint code = statusCode.Code & 0xffff0000u;
             if (code == StatusCodes.BadSessionClosed ||
                 code == StatusCodes.BadSessionIdInvalid ||
                 code == StatusCodes.BadSessionNotActivated)
                 return PlcReadFailureScope.Session;
 
-            if (code == StatusCodes.BadCommunicationError ||
+            if (code == StatusCodes.BadRequestTimeout ||
+                code == StatusCodes.BadCommunicationError ||
                 code == StatusCodes.BadConnectionClosed ||
                 code == StatusCodes.BadConnectionRejected ||
                 code == StatusCodes.BadSecureChannelClosed ||
@@ -607,21 +649,39 @@ namespace IPC.Plc.Communication.OpcUa
 
         private static object ConvertForRead(object value, PlcDataType dataType, int elementCount)
         {
-            if (PlcDataTypeHelper.IsArray(dataType))
-                return ConvertToArray(value, dataType, Math.Max(1, elementCount));
-            return ConvertScalar(value, dataType);
-        }
-
-        private static Array ConvertToArray(object value, PlcDataType dataType, int count)
-        {
-            Array result = PlcDataTypeHelper.CreateArray(dataType, count);
-            IList list = value as IList;
-            for (int i = 0; i < count; i++)
+            // Validate the UA wire type, including signedness. Text parsing is only for writes.
+            bool array = PlcDataTypeHelper.IsArray(dataType);
+            Type expected = (array ? ArrayElementType(dataType) : dataType) switch
             {
-                object item = list != null && i < list.Count ? list[i] : value;
-                result.SetValue(ConvertScalar(item, ArrayElementType(dataType)), i);
+                PlcDataType.Bool or PlcDataType.Coil or PlcDataType.DiscreteInput => typeof(bool),
+                PlcDataType.Byte or PlcDataType.UInt8 => typeof(byte),
+                PlcDataType.Int8 => typeof(sbyte),
+                PlcDataType.Int16 => typeof(short),
+                PlcDataType.UInt16 => typeof(ushort),
+                PlcDataType.Int32 => typeof(int),
+                PlcDataType.UInt32 => typeof(uint),
+                PlcDataType.Int64 => typeof(long),
+                PlcDataType.UInt64 => typeof(ulong),
+                PlcDataType.Float => typeof(float),
+                PlcDataType.Double => typeof(double),
+                PlcDataType.String => typeof(string),
+                _ => throw new PlcTagException("Unsupported OPC UA type: " + dataType)
+            };
+            if (!array && value != null && value.GetType() == expected) return value;
+            if (array && value is IList items && items.Count == elementCount)
+            {
+                if (value.GetType() == expected.MakeArrayType()) return ((Array)value).Clone();
+                Array result = Array.CreateInstance(expected, items.Count);
+                for (int i = 0; i < items.Count; i++)
+                {
+                    object item = items[i];
+                    if (item == null || item.GetType() != expected)
+                        throw new PlcTagException($"OPC UA array element {i} does not match {dataType}.");
+                    result.SetValue(item, i);
+                }
+                return result;
             }
-            return result;
+            throw new PlcTagException($"OPC UA type mismatch: expected {dataType}, received {value?.GetType().Name ?? "null"}.");
         }
 
         private static Variant CreateWriteVariant(PlcDataType dataType, object value, int offset)
@@ -666,6 +726,8 @@ namespace IPC.Plc.Communication.OpcUa
                     return PlcDataType.Bool;
                 case PlcDataType.ByteArray:
                     return PlcDataType.Byte;
+                case PlcDataType.Int8Array:
+                    return PlcDataType.Int8;
                 case PlcDataType.UInt8Array:
                     return PlcDataType.UInt8;
                 case PlcDataType.Int16Array:
@@ -704,6 +766,8 @@ namespace IPC.Plc.Communication.OpcUa
                 case PlcDataType.Coil:
                 case PlcDataType.DiscreteInput:
                     return ParseBool(value);
+                case PlcDataType.Int8:
+                    return Convert.ToSByte(value, CultureInfo.InvariantCulture);
                 case PlcDataType.Int16:
                     return Convert.ToInt16(value, CultureInfo.InvariantCulture);
                 case PlcDataType.Byte:
@@ -737,7 +801,7 @@ namespace IPC.Plc.Communication.OpcUa
 
             string text = Convert.ToString(value, CultureInfo.InvariantCulture);
             if (string.IsNullOrWhiteSpace(text))
-                return false;
+                throw new FormatException("OPC UA Boolean value is empty.");
 
             text = text.Trim();
             if (string.Equals(text, "1", StringComparison.OrdinalIgnoreCase) ||
@@ -764,7 +828,7 @@ namespace IPC.Plc.Communication.OpcUa
             private readonly Dictionary<string, MonitoredItem> _itemsByKey =
                 new Dictionary<string, MonitoredItem>(StringComparer.OrdinalIgnoreCase);
             private Subscription _subscription;
-            private bool _disposed;
+            private volatile bool _disposed;
 
             public OpcUaSubscription(OpcUaClient owner, Func<PlcSubscriptionUpdate, ValueTask> onUpdate)
             {
@@ -776,10 +840,11 @@ namespace IPC.Plc.Communication.OpcUa
             {
                 get
                 {
+                    Subscription subscription = _subscription;
                     return !_disposed &&
-                           _subscription != null &&
-                           _subscription.Created &&
-                           _subscription.PublishingEnabled &&
+                           subscription != null &&
+                           subscription.Created &&
+                           subscription.PublishingEnabled && !subscription.PublishingStopped &&
                            _owner.IsConnected;
                 }
             }
@@ -789,16 +854,10 @@ namespace IPC.Plc.Communication.OpcUa
                 get { return _itemsByKey.Keys.ToArray(); }
             }
 
-            public ValueTask UpdateAsync(
-                IList<PlcSubscriptionRequest> requests,
-                PlcSubscriptionOptions options,
+            public async ValueTask UpdateAsync(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options,
                 CancellationToken cancellationToken)
             {
-                return RunSynchronousAsync(() => Update(requests, options), cancellationToken);
-            }
-
-            public void Update(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options)
-            {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_disposed)
                     throw new ObjectDisposedException("OPC UA subscription");
 
@@ -809,14 +868,24 @@ namespace IPC.Plc.Communication.OpcUa
                 if (normalizedRequests.Count == 0)
                 {
                     Dispose();
+                    if (requests?.Count > 0)
+                        throw new PlcTagException("OPC UA subscription has no valid monitored items.");
                     return;
                 }
 
-                if (_subscription == null)
-                    CreateSubscription(normalizedRequests, normalizedOptions);
-                else
-                    ReconcileSubscription(normalizedRequests, normalizedOptions);
+                try
+                {
+                    if (_subscription == null)
+                        await CreateSubscription(normalizedRequests, normalizedOptions, cancellationToken).ConfigureAwait(false);
+                    else
+                        await ReconcileSubscription(normalizedRequests, normalizedOptions, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ServiceResultException ex) when (ClassifyStatus(ex.StatusCode) != PlcReadFailureScope.Tag)
+                {
+                    throw new PlcProtocolException(ClassifyStatus(ex.StatusCode), ex.Message, ex.StatusCode.ToString(), ex);
+                }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 PublishItemStatusFailures();
             }
 
@@ -826,40 +895,33 @@ namespace IPC.Plc.Communication.OpcUa
                     return;
 
                 _disposed = true;
-
-                if (_subscription != null)
-                {
-                    try
-                    {
-                        foreach (MonitoredItem item in _itemsByKey.Values)
-                            item.Notification -= OnNotification;
-                        if (_subscription.Created)
-                        {
-                            _subscription.DeleteAsync(true, CancellationToken.None)
-                                .GetAwaiter()
-                                .GetResult();
-                        }
-                        if (_owner._session != null)
-                        {
-                            _owner._session.RemoveSubscriptionAsync(_subscription, CancellationToken.None)
-                                .GetAwaiter()
-                                .GetResult();
-                        }
-                    }
-                    catch
-                    {
-                    }
-
-                    _subscription.Dispose();
-                }
-
-                _itemsByKey.Clear();
-                _requestsByKey.Clear();
+                Subscription subscription = _subscription;
                 _subscription = null;
                 _owner._subscriptions.Remove(this);
+                foreach (MonitoredItem item in _itemsByKey.Values) item.Notification -= OnNotification;
+                _itemsByKey.Clear();
+                _requestsByKey.Clear();
+                if (subscription == null) return;
+
+                // The server may already have removed the session. Always detach locally
+                // even if a remote deletion throws or exceeds its bounded cleanup budget.
+                using var cleanup = new CancellationTokenSource(1500);
+                try
+                {
+                    if (subscription.Created)
+                        subscription.DeleteAsync(true, cleanup.Token).ConfigureAwait(false).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("UA Delete: " + ex.Message); }
+                try
+                {
+                    if (_owner._session != null)
+                        _owner._session.RemoveSubscriptionAsync(subscription, cleanup.Token).ConfigureAwait(false).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("UA detach: " + ex.Message); }
+                finally { subscription.Dispose(); }
             }
 
-            private void CreateSubscription(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options)
+            private async Task CreateSubscription(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options, CancellationToken token)
             {
                 _subscription = new Subscription(_owner._session.DefaultSubscription);
                 ConfigureSubscription(_subscription, requests.Count, options);
@@ -873,7 +935,7 @@ namespace IPC.Plc.Communication.OpcUa
                 }
 
                 _owner._session.AddSubscription(_subscription);
-                _subscription.CreateAsync(CancellationToken.None).GetAwaiter().GetResult();
+                await _subscription.CreateAsync(token).ConfigureAwait(false);
 
                 int addedInCall = 0;
                 for (int index = firstCount; index < requests.Count; index++)
@@ -885,16 +947,16 @@ namespace IPC.Plc.Communication.OpcUa
                     addedInCall++;
                     if (addedInCall >= _owner._maxMonitoredItemsPerCall || index == requests.Count - 1)
                     {
-                        _subscription.ApplyChangesAsync(CancellationToken.None).GetAwaiter().GetResult();
+                        await _subscription.ApplyChangesAsync(token).ConfigureAwait(false);
                         addedInCall = 0;
                     }
                 }
 
                 if (!_subscription.PublishingEnabled)
-                    _subscription.SetPublishingModeAsync(true, CancellationToken.None).GetAwaiter().GetResult();
+                    await _subscription.SetPublishingModeAsync(true, token).ConfigureAwait(false);
             }
 
-            private void ReconcileSubscription(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options)
+            private async Task ReconcileSubscription(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions options, CancellationToken token)
             {
                 Dictionary<string, PlcSubscriptionRequest> target =
                     new Dictionary<string, PlcSubscriptionRequest>(StringComparer.OrdinalIgnoreCase);
@@ -943,16 +1005,16 @@ namespace IPC.Plc.Communication.OpcUa
                     pendingAdds++;
                     if (pendingAdds >= _owner._maxMonitoredItemsPerCall)
                     {
-                        _subscription.ApplyChangesAsync(CancellationToken.None).GetAwaiter().GetResult();
+                        await _subscription.ApplyChangesAsync(token).ConfigureAwait(false);
                         pendingAdds = 0;
                     }
                 }
 
                 ConfigureSubscription(_subscription, requests.Count, options);
-                _subscription.ModifyAsync(CancellationToken.None).GetAwaiter().GetResult();
-                _subscription.ApplyChangesAsync(CancellationToken.None).GetAwaiter().GetResult();
+                await _subscription.ModifyAsync(token).ConfigureAwait(false);
+                await _subscription.ApplyChangesAsync(token).ConfigureAwait(false);
                 if (!_subscription.PublishingEnabled)
-                    _subscription.SetPublishingModeAsync(true, CancellationToken.None).GetAwaiter().GetResult();
+                    await _subscription.SetPublishingModeAsync(true, token).ConfigureAwait(false);
             }
 
             private static bool HasSameMonitoredTarget(
@@ -1011,7 +1073,8 @@ namespace IPC.Plc.Communication.OpcUa
 
             private void OnNotification(MonitoredItem monitoredItem, MonitoredItemNotificationEventArgs e)
             {
-                PlcSubscriptionRequest request = ResolveRequest(monitoredItem);
+                if (_disposed) return;
+                PlcSubscriptionRequest request = monitoredItem?.Handle as PlcSubscriptionRequest;
                 if (request == null)
                     return;
 
@@ -1028,25 +1091,6 @@ namespace IPC.Plc.Communication.OpcUa
                         ex.Message,
                         ClassifyBatchReadExceptionScope(ex, _owner.IsSessionStillConnected(), 1), GetSourceTime(value)));
                 }
-            }
-
-            private PlcSubscriptionRequest ResolveRequest(MonitoredItem monitoredItem)
-            {
-                PlcSubscriptionRequest request = monitoredItem?.Handle as PlcSubscriptionRequest;
-
-                if (request != null)
-                    return request;
-
-                foreach (KeyValuePair<string, MonitoredItem> pair in _itemsByKey)
-                {
-                    if (ReferenceEquals(pair.Value, monitoredItem))
-                    {
-                        PlcSubscriptionRequest found;
-                        return _requestsByKey.TryGetValue(pair.Key, out found) ? found : null;
-                    }
-                }
-
-                return null;
             }
 
             private void PublishItemStatusFailures()
@@ -1120,7 +1164,7 @@ namespace IPC.Plc.Communication.OpcUa
                 PlcSubscriptionOptions normalized = options ?? new PlcSubscriptionOptions();
                 normalized.PublishingIntervalMs = Math.Max(100, normalized.PublishingIntervalMs);
                 normalized.SamplingIntervalMs = Math.Max(100, normalized.SamplingIntervalMs);
-                normalized.QueueSize = Math.Max(1, normalized.QueueSize);
+                normalized.QueueSize = Math.Clamp(normalized.QueueSize, 1, 1024);
                 return normalized;
             }
         }

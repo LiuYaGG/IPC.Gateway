@@ -60,6 +60,19 @@ internal sealed record EventSample(JsonElement Value, DateTime TimestampUtc)
     {
         string text = value.ToString();
         if (type == typeof(bool) && (text == "0" || text == "1")) return text == "1";
+        // Do not interpret comma-separated instrument readings as thousands groups.
+        if (type == typeof(float))
+        {
+            float result = float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (float.IsInfinity(result) || float.IsNaN(result)) throw new FormatException();
+            return result;
+        }
+        if (type == typeof(double))
+        {
+            double result = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (double.IsInfinity(result) || double.IsNaN(result)) throw new FormatException();
+            return result;
+        }
         return Convert.ChangeType(text, type, CultureInfo.InvariantCulture);
     }
 }

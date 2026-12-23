@@ -273,7 +273,8 @@ namespace IPC.Gateway.LegacyProtocolPlugins
                             int valueCount = dataType == PlcDataType.String ? elementCount : PlcDataTypeHelper.IsArray(dataType) ? elementCount : 1;
                             lastExclusive = checked(ioAddress.ByteOffset + elementOffset * scalarSize + valueCount * scalarSize);
                         }
-                        if (lastExclusive > configuredLength)
+                        int outputOffset = ioAddress.Direction == EtherNetIpIoDirection.Output ? driverOptions.OutputDataOffset : 0;
+                        if ((long)outputOffset + lastExclusive > configuredLength)
                             return PlcTagValidationResult.Invalid(normalized, "周期 I/O 标签超出已配置的 Assembly 数据长度。");
                     }
                     return PlcTagValidationResult.Valid(normalized);
@@ -523,9 +524,7 @@ namespace IPC.Gateway.LegacyProtocolPlugins
             {
                 if (elementCount <= 0 || elementOffset < 0)
                     return PlcTagValidationResult.Invalid(normalized, "元素数量或偏移无效。");
-                if (dataType == PlcDataType.Coil || dataType == PlcDataType.CoilArray ||
-                    dataType == PlcDataType.DiscreteInput || dataType == PlcDataType.DiscreteInputArray)
-                    return PlcTagValidationResult.Invalid(normalized, "FINS 请使用 Bool 或 BoolArray，不支持 Modbus 位类型。");
+                FinsDataCodec.EnsureSupportedType(dataType, elementOffset);
 
                 FinsDriverOptions driverOptions = FinsDriverOptions.Parse(options);
                 FinsAddress parsed = FinsAddress.Parse(normalized, dataType, driverOptions);
@@ -634,7 +633,7 @@ namespace IPC.Gateway.LegacyProtocolPlugins
                 {
                     int bitCount = dataType == PlcDataType.BoolArray ? elementCount : 1;
                     int lastBit = checked(parsed.BitOffset.Value + elementOffset + bitCount - 1);
-                    if (parsed.ByteOffset + lastBit / 8 >= 8)
+                    if ((long)parsed.ByteOffset + lastBit / 8 >= 8)
                         return PlcTagValidationResult.Invalid(normalized, "PDO 位标签超出 8 字节标准帧范围。");
                 }
                 if ((parsed.Kind == CanOpenServiceKind.Heartbeat || parsed.Kind == CanOpenServiceKind.Emergency) &&
@@ -644,7 +643,7 @@ namespace IPC.Gateway.LegacyProtocolPlugins
                 {
                     int count = PlcDataTypeHelper.IsArray(dataType) ? elementCount : 1;
                     int byteCount = dataType == PlcDataType.String ? elementCount : checked(CanOpenDataCodec.GetScalarByteCount(dataType) * count);
-                    if (parsed.ByteOffset + elementOffset * Math.Max(1, CanOpenDataCodec.GetScalarByteCount(dataType)) + byteCount > 8)
+                    if (parsed.ByteOffset + (long)elementOffset * Math.Max(1, CanOpenDataCodec.GetScalarByteCount(dataType)) + byteCount > 8)
                         return PlcTagValidationResult.Invalid(normalized, "PDO 标签超出 8 字节标准帧范围。");
                 }
                 return PlcTagValidationResult.Valid(normalized);

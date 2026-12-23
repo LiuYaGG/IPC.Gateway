@@ -112,19 +112,25 @@ internal sealed class KrlVariableClient(PlcConnectionOptions options, bool unico
                 }
                 byte[] answer = await Exchange(6, [(byte)chunk.Length, ..chunk.SelectMany(i => Field(requests[i].Address))], false, token).ConfigureAwait(false);
                 if (answer.Length == 0 || answer[0] != chunk.Length) throw new InvalidDataException("C3 批读条数不匹配。");
+                // Validate the complete reply before exposing any item as a successful read.
+                var fields = new (byte Status, string Value)[chunk.Length];
                 int position = 1;
-                foreach (int index in chunk)
+                for (int i = 0; i < chunk.Length; i++)
                 {
                     if (position >= answer.Length) throw new InvalidDataException("C3 批读条目缺失。");
-                    int status = answer[position++];
-                    var value = ParseField(answer, ref position);
+                    fields[i] = (answer[position++], ParseField(answer, ref position));
+                }
+                if (position != answer.Length) throw new InvalidDataException("C3 批读有多余条目。");
+                for (int i = 0; i < chunk.Length; i++)
+                {
+                    int index = chunk[i];
+                    var (status, value) = fields[i];
                     var r = requests[index];
                     try { results[index] = status == 1 ? PlcBatchReadResult.FromSuccess(r, new(0,r.DataType.ToString(),ParseValue(r.DataType,value)))
                         : PlcBatchReadResult.FromFailure(r,$"KRL 变量读取错误 {status}。", PlcReadFailureScope.Tag); }
                     catch (Exception e) when (e is FormatException or OverflowException)
                     { results[index] = PlcBatchReadResult.FromFailure(r,e.Message,PlcReadFailureScope.Tag); }
                 }
-                if (position != answer.Length) throw new InvalidDataException("C3 批读有多余条目。");
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }

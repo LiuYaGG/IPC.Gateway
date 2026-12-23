@@ -51,11 +51,15 @@ namespace IPC.Plc.Communication.SiemensS7
 
         public static S7Address Parse(string text, PlcDataType dataType, int elementOffset)
         {
+            if (elementOffset < 0)
+                throw new ArgumentOutOfRangeException(nameof(elementOffset));
             S7Address address = Parse(text, dataType);
             if (S7DataCodec.IsBoolType(dataType))
                 return address.AddBitOffset(elementOffset);
             if (PlcDataTypeHelper.IsArray(dataType))
                 return address.AddByteOffset(checked(elementOffset * PlcDataTypeHelper.GetElementSize(dataType)));
+            if (elementOffset != 0)
+                throw new ArgumentException("S7 非数组、非位标签不支持元素偏移，请直接指定起始地址。", nameof(elementOffset));
             return address;
         }
 

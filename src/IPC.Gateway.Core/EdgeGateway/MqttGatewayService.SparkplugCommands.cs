@@ -125,7 +125,7 @@ namespace IPC.EdgeGateway
                         UpdateStatus(status =>
                         {
                             status.SuccessfulWrites++;
-                            status.LastWriteResult = "Sparkplug DCMD 写入成功：" + snapshot.TagName;
+                            status.LastWriteResult = response.OutcomeUnknown ? response.ErrorMessage : "Sparkplug DCMD 写入成功：" + snapshot.TagName;
                             status.LastError = string.Empty;
                         });
                     }

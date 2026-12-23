@@ -232,6 +232,7 @@ public static class GatewayConfigurationContractMapper
             OpcUaSecurityPolicy = options.OpcUaSecurityPolicy ?? "None",
             OpcUaMessageSecurityMode = options.OpcUaMessageSecurityMode ?? "None",
             OpcUaAutoTrustServerCertificate = options.OpcUaAutoTrustServerCertificate,
+            OpcUaQueueSize = options.OpcUaQueueSize,
             OpcDaServerProgId = options.OpcDaServerProgId,
             OpcDaGroupName = options.OpcDaGroupName,
             DriverId = options.DriverId,
@@ -1451,6 +1452,7 @@ public static class GatewayConfigurationContractMapper
         return new WriteTagResultDto
         {
             WriteExecution = response.WriteExecution,
+            OutcomeUnknown = response.OutcomeUnknown,
             Success = response.Success,
             ChannelId = response.ChannelId,
             ChannelName = response.ChannelName,
@@ -1613,6 +1615,7 @@ public static class GatewayConfigurationContractMapper
             OpcUaSecurityPolicy = dto.OpcUaSecurityPolicy,
             OpcUaMessageSecurityMode = dto.OpcUaMessageSecurityMode,
             OpcUaAutoTrustServerCertificate = dto.OpcUaAutoTrustServerCertificate,
+            OpcUaQueueSize = dto.OpcUaQueueSize,
             OpcDaServerProgId = dto.OpcDaServerProgId,
             OpcDaGroupName = dto.OpcDaGroupName,
             DriverId = dto.DriverId,

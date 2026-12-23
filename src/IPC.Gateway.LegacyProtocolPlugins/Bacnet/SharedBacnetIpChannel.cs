@@ -65,7 +65,13 @@ namespace IPC.Plc.Communication.Bacnet
             try
             {
                 if (!string.IsNullOrWhiteSpace(bbmdAddress))
-                    Client.RegisterAsForeignDevice(bbmdAddress.Trim(), (short)bbmdPort, bbmdTtlSeconds);
+                {
+                    if (!IPAddress.TryParse(bbmdAddress.Trim(), out var bbmdIp) || bbmdIp.AddressFamily != AddressFamily.InterNetwork)
+                        throw new ArgumentException("BACnet/IP bbmdAddress must be an IPv4 address.", nameof(bbmdAddress));
+                    if (bbmdTtlSeconds < 1 || bbmdTtlSeconds > short.MaxValue)
+                        throw new ArgumentOutOfRangeException(nameof(bbmdTtlSeconds), "BACnet/IP BBMD TTL must fit in a positive Int16.");
+                    Client.RegisterAsForeignDevice(bbmdIp.ToString(), ttl: (short)bbmdTtlSeconds, port: bbmdPort);
+                }
             }
             catch
             {

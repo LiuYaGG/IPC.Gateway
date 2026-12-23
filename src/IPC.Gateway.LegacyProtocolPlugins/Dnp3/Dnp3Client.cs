@@ -191,7 +191,10 @@ namespace IPC.Plc.Communication.Dnp3
                 try
                 {
                     object value = Dnp3ValueCodec.ConvertValue(cached.Value, item.Request.DataType);
-                    results[item.Index] = PlcBatchReadResult.FromSuccess(item.Request, new PlcReadResult(0, item.Request.DataType.ToString(), value));
+                    results[item.Index] = PlcBatchReadResult.FromSuccess(item.Request, new PlcReadResult(0, item.Request.DataType.ToString(), value)
+                    {
+                        SourceTimestampUtc = cached.TimestampUtc
+                    });
                 }
                 catch (Exception ex) when (ex is FormatException || ex is OverflowException || ex is NotSupportedException)
                 {
@@ -226,9 +229,21 @@ namespace IPC.Plc.Communication.Dnp3
             {
                 throw new NotSupportedException("DNP3 仅 BinaryOutput 和 AnalogOutput 点位支持写命令。");
             }
-            CommandTaskResult result = Wait(task);
-            if (result.TaskSummary != TaskCompletion.SUCCESS || result.Results.Any(item => item.Status != CommandStatus.SUCCESS))
-                throw new PlcCommunicationException("DNP3 命令失败：" + result);
+            try
+            {
+                CommandTaskResult result = Wait(task);
+                if (result.TaskSummary != TaskCompletion.SUCCESS || result.Results.Any(item => item.Status != CommandStatus.SUCCESS))
+                    throw new PlcCommunicationException("DNP3 命令失败：" + result);
+            }
+            finally
+            {
+                // A command acknowledgement is not a fresh status sample. Force a scan
+                // unless a later unsolicited value has arrived, including after a timeout.
+                _handler.Invalidate(parsed);
+                if (!task.IsCompleted)
+                    _ = task.ContinueWith(_ => _handler.Invalidate(parsed), CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
         }
 
         public ValueTask WriteAsync(string address, PlcDataType dataType, string valueText, int elementOffset, CancellationToken cancellationToken)

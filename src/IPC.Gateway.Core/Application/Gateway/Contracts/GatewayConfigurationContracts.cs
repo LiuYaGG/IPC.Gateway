@@ -187,6 +187,7 @@ public sealed class PlcConnectionDto
     public string OpcUaSecurityPolicy { get; set; } = "None";
     public string OpcUaMessageSecurityMode { get; set; } = "None";
     public bool OpcUaAutoTrustServerCertificate { get; set; }
+    public int OpcUaQueueSize { get; set; } = 16;
     public string OpcDaServerProgId { get; set; } = string.Empty;
     public string OpcDaGroupName { get; set; } = string.Empty;
     public string DriverId { get; set; } = string.Empty;
@@ -1266,6 +1267,7 @@ public sealed class WriteTagCommand
 
 public sealed class WriteTagResultDto
 {
+    public bool OutcomeUnknown { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IPC.Plc.Communication.Core.PlcWriteExecution? WriteExecution { get; set; }
     public bool Success { get; set; }

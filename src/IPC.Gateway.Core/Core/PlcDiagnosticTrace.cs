@@ -10,10 +10,15 @@ public static class PlcDiagnosticTrace
 
     public static Action<string, ReadOnlyMemory<byte>>? Current => Listener.Value;
 
-    public static void Record(string direction, byte[] frame) => Current?.Invoke(direction, frame);
+    public static void Record(string direction, byte[] frame)
+    {
+        if (direction == "TX") PlcWriteDelivery.Transmitted();
+        Current?.Invoke(direction, frame);
+    }
 
     public static void Record(string direction, byte[] header, byte[] body)
     {
+        if (direction == "TX") PlcWriteDelivery.Transmitted();
         var capture = Current;
         if (capture == null) return;
         if (body.Length == 0) { capture(direction, header); return; }

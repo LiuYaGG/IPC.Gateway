@@ -203,7 +203,7 @@ namespace IPC.Runtime.Configuration
 
             if (device.Protocol is PlcProtocol.ModbusTcp or PlcProtocol.ModbusUdp)
             {
-                try { ModbusDriverOptions.ParseNetwork(connection.DriverOptionsJson); }
+                try { ModbusDriverOptions.ParseNetwork(connection.DriverOptionsJson).ResolveNetworkUnitId(connection.Rack); }
                 catch (ArgumentException ex) { result.AddError(prefix + " " + ex.Message); }
             }
 
@@ -236,6 +236,10 @@ namespace IPC.Runtime.Configuration
                     result.AddError(prefix + "Modbus 串口波特率必须大于0。");
             }
 
+            if (device.Protocol is PlcProtocol.ModbusRtu or PlcProtocol.ModbusAscii && connection.Rack is < 0 or > 247)
+                result.AddError(prefix + "Modbus 站号必须为 1 到 247。");
+            if (device.Protocol == PlcProtocol.OpcUa && connection.OpcUaQueueSize is < 1 or > 1024)
+                result.AddError(prefix + "OPC UA 订阅队列长度必须为 1 到 1024。");
             if (connection.TimeoutMilliseconds <= 0)
                 result.AddWarning(prefix + "超时时间未设置，将使用驱动默认值。");
         }

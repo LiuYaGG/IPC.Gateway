@@ -26,13 +26,31 @@ internal abstract class EventClient(PlcConnectionOptions options, EquipmentDrive
         foreach (var monitor in targets)
         {
             foreach (var request in monitor.Matches(key))
-            {
-                var (_, pointer) = Split(request.Address);
-                PlcSubscriptionUpdate update;
-                try { update = PlcSubscriptionUpdate.FromSuccess(request, sample.Read(pointer, request.DataType, request.ElementCount, request.ElementOffset)); }
-                catch (PlcTagException ex) { update = PlcSubscriptionUpdate.FromFailure(request, ex.Message, PlcReadFailureScope.Tag); }
-                await monitor.DeliverAsync(update);
-            }
+                await monitor.DeliverAsync(ToUpdate(request, sample)).ConfigureAwait(false);
+        }
+    }
+    private static PlcSubscriptionUpdate ToUpdate(PlcSubscriptionRequest request, EventSample sample)
+    {
+        var (_, pointer) = Split(request.Address);
+        try { return PlcSubscriptionUpdate.FromSuccess(request, sample.Read(pointer, request.DataType, request.ElementCount, request.ElementOffset)); }
+        catch (PlcTagException ex) { return PlcSubscriptionUpdate.FromFailure(request, ex.Message, PlcReadFailureScope.Tag); }
+    }
+
+    // Only replay connection metadata. Production events must not be fired again on subscription.
+    protected virtual string? InitialEventName => null;
+    private async ValueTask ReplayInitialAsync(Monitor monitor, PlcSubscriptionRequest[]? previous, CancellationToken token)
+    {
+        var name = InitialEventName;
+        if (name == null) return;
+        EventSample? sample;
+        lock (sync) recent.TryGetValue(name, out sample);
+        if (sample == null) return;
+        foreach (var request in monitor.Matches(name))
+        {
+            token.ThrowIfCancellationRequested();
+            if (previous != null && previous.Any(p => p.Key == request.Key && p.Address == request.Address &&
+                p.DataType == request.DataType && p.ElementOffset == request.ElementOffset && p.ElementCount == request.ElementCount)) continue;
+            await monitor.DeliverAsync(ToUpdate(request, sample)).ConfigureAwait(false);
         }
     }
     protected PlcReadResult ReadEvent(string address, PlcDataType type, int count, int offset)
@@ -51,15 +69,28 @@ internal abstract class EventClient(PlcConnectionOptions options, EquipmentDrive
         lock (sync) { recent.Clear(); targets = monitors.ToArray(); }
         foreach (var monitor in targets) monitor.Dispose();
     }
-    public ValueTask<IPlcSubscription> SubscribeAsync(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions config,
+    public async ValueTask<IPlcSubscription> SubscribeAsync(IList<PlcSubscriptionRequest> requests, PlcSubscriptionOptions config,
         Func<PlcSubscriptionUpdate, ValueTask> update, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!IsConnected) throw new IOException("设备未连接。");
-        var monitor = new Monitor(this, requests, config, update);
-        lock (sync) monitors.Add(monitor);
-        monitor.Start();
-        return ValueTask.FromResult<IPlcSubscription>(monitor);
+        Monitor monitor;
+        lock (sync)
+        {
+            if (!IsConnected) throw new IOException("设备未连接。");
+            monitor = new Monitor(this, requests, config, update);
+            monitors.Add(monitor);
+            monitor.Start();
+        }
+        try
+        {
+            await ReplayInitialAsync(monitor, null, token).ConfigureAwait(false);
+            return monitor;
+        }
+        catch
+        {
+            monitor.Dispose();
+            throw;
+        }
     }
     protected virtual bool IsPolled(string address) => false;
     protected virtual bool PollsVariables => false;
@@ -79,7 +110,9 @@ internal abstract class EventClient(PlcConnectionOptions options, EquipmentDrive
         public ValueTask DeliverAsync(PlcSubscriptionUpdate value) => stop.IsCancellationRequested ? ValueTask.CompletedTask : update(value);
         public void Start()
         {
-            if (owner.PollsVariables) pollTask = Task.Run(() => RunAsync(stop.Token));
+            if (!owner.PollsVariables) return;
+            var token = stop.Token;
+            pollTask = Task.Run(() => RunAsync(token));
         }
         private async Task RunAsync(CancellationToken token)
         {
@@ -111,14 +144,15 @@ internal abstract class EventClient(PlcConnectionOptions options, EquipmentDrive
                 await Task.Delay(due.Count == 0 ? 250 : (int)Math.Clamp(due.Values.Min() - Environment.TickCount64, 10, 250), token);
             }
         }
-        public ValueTask UpdateAsync(IList<PlcSubscriptionRequest> values, PlcSubscriptionOptions options, CancellationToken token)
+        public async ValueTask UpdateAsync(IList<PlcSubscriptionRequest> values, PlcSubscriptionOptions options, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            var previous = items;
             var snapshot = values.ToArray();
             interval = Math.Max(50, options.SamplingIntervalMs);
             byEvent = snapshot.ToLookup(x => Split(x.Address).Name, StringComparer.Ordinal);
             items = snapshot;
-            return ValueTask.CompletedTask;
+            await owner.ReplayInitialAsync(this, previous, token).ConfigureAwait(false);
         }
         public void Dispose()
         {

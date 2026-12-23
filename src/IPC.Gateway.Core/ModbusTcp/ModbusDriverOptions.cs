@@ -15,8 +15,18 @@ namespace IPC.Plc.Communication.ModbusTcp
         public int MaxWriteBits { get; private set; } = NModbusMasterAdapter.MaxWriteBits;
         public bool UseMultipleRegisterWrite { get; private set; }
 
-        public byte ResolveNetworkUnitId(int legacyRack) =>
-            UnitId ?? (byte)Math.Clamp(legacyRack, 1, 247);
+        public byte ResolveNetworkUnitId(int legacyRack) => UnitId ?? ResolveLegacySlaveId(legacyRack);
+
+        // 网关的历史项目和连接 DTO 均用 Rack=0 表示未配置。显式 modbusUnitId=0 仍按原值发送。
+        public static byte ResolveLegacySlaveId(int legacyRack) => ValidateSlaveId(legacyRack == 0 ? 1 : legacyRack);
+
+        public static byte ValidateSlaveId(int station)
+        {
+            if (station < 1 || station > 247)
+                throw new ArgumentOutOfRangeException(nameof(station), station,
+                    "Modbus 站号必须为 1 到 247。TCP/UDP 的扩展 Unit ID 请使用 modbusUnitId 配置。");
+            return (byte)station;
+        }
 
         public ModbusDataFormat ResolveDataFormat(PlcWordOrder legacyWordOrder) =>
             DataFormat ?? (legacyWordOrder == PlcWordOrder.LowWordFirst ? ModbusDataFormat.CDAB : ModbusDataFormat.ABCD);

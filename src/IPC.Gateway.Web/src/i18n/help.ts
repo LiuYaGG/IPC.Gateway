@@ -225,6 +225,8 @@ export const helpEnglish: Record<string, string> = {
   '历史文件总容量上限必须是 0 到 1048576 之间的整数（MiB）': 'Total history storage limit must be a whole number from 0 to 1048576 MiB.',
   '宿主重启保护窗口必须在 1 到 1440 分钟之间': 'Host restart protection window must be between 1 and 1440 minutes.',
   '宿主重启窗口内最大次数必须在 0 到 100 之间': 'Maximum host restarts per window must be between 0 and 100.',
+  '请求已发出，未收到设备确认，按成功处理。请核对现场值，勿直接重试。':
+    'Request sent but not acknowledged. Treated as successful. Check the device value before retrying.',
   '写入已确认，但当前值回读失败，请稍后刷新确认当前值':
     'The write was acknowledged, but reading back the value failed. Refresh later to verify it.',
   'ONNX 推理超时必须在 1-30000ms 之间': 'ONNX inference timeout must be between 1 and 30000 ms.',

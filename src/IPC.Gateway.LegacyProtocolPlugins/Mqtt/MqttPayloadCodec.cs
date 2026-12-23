@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using IPC.Plc.Communication.Core;
 
@@ -14,6 +15,8 @@ namespace IPC.Plc.Communication.Mqtt
             {
                 if (!string.IsNullOrEmpty(selector))
                     throw new FormatException("Text 模式的 MQTT 标签地址不能包含选择器。");
+                if (PlcDataTypeHelper.IsArray(dataType))
+                    return ConvertArray(ParseArrayText(payload), dataType, elementCount, elementOffset);
                 return ConvertScalar(payload ?? string.Empty, dataType);
             }
 
@@ -24,16 +27,44 @@ namespace IPC.Plc.Communication.Mqtt
             return ConvertJsonScalar(value, dataType);
         }
 
+        private static JsonElement ParseArrayText(string text)
+        {
+            text = (text ?? string.Empty).Trim();
+            return text.StartsWith("[", StringComparison.Ordinal)
+                ? JsonSerializer.Deserialize<JsonElement>(text)
+                : JsonSerializer.SerializeToElement(text.Split(',').Select(part => part.Trim()).ToArray());
+        }
+
+        internal static object ParseWriteValue(string text, PlcDataType dataType)
+        {
+            if (!PlcDataTypeHelper.IsArray(dataType))
+                return ConvertScalar(text ?? string.Empty, dataType);
+            JsonElement items = ParseArrayText(text);
+            return ConvertArray(items, dataType, items.GetArrayLength(), 0);
+        }
+
         public static object ConvertMetricValue(object value, PlcDataType dataType)
+            => ConvertMetricValue(value, dataType, value is Array array ? array.Length : 1, 0);
+
+        internal static object ConvertMetricValue(object value, PlcDataType dataType, int count, int offset)
         {
             if (value == null)
                 throw new MqttTagException("Sparkplug B 指标值为空。");
             if (PlcDataTypeHelper.IsArray(dataType))
-                throw new NotSupportedException("Sparkplug B 普通指标不映射为 PLC 数组类型。");
+            {
+                if (value is not Array source || source.Rank != 1 || offset < 0 || count <= 0 || (long)offset + count > source.Length)
+                    throw new MqttTagException("Sparkplug B 指标不是数组或长度不足。");
+                var result = PlcDataTypeHelper.CreateArray(dataType, count);
+                var scalar = ToScalarType(dataType);
+                for (int i = 0; i < count; i++)
+                    result.SetValue(ConvertMetricValue(source.GetValue(offset + i), scalar), i);
+                return result;
+            }
             if (dataType == PlcDataType.String)
                 return Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
             if (dataType == PlcDataType.Bool)
                 return value is bool boolean ? boolean : ParseBoolean(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty);
+            if (value is string text) return ConvertScalar(text, dataType);
             return Convert.ChangeType(value, GetScalarType(dataType), CultureInfo.InvariantCulture);
         }
 
@@ -86,6 +117,18 @@ namespace IPC.Plc.Communication.Mqtt
         {
             if (dataType == PlcDataType.String) return text;
             if (dataType == PlcDataType.Bool) return ParseBoolean(text);
+            if (dataType == PlcDataType.Float)
+            {
+                float number = float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+                if (float.IsInfinity(number) || float.IsNaN(number)) throw new FormatException("MQTT 浮点值无效。");
+                return number;
+            }
+            if (dataType == PlcDataType.Double)
+            {
+                double number = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+                if (double.IsInfinity(number) || double.IsNaN(number)) throw new FormatException("MQTT 浮点值无效。");
+                return number;
+            }
             return Convert.ChangeType(text, GetScalarType(dataType), CultureInfo.InvariantCulture);
         }
 
@@ -101,7 +144,7 @@ namespace IPC.Plc.Communication.Mqtt
         {
             return dataType switch
             {
-                PlcDataType.Int8 => typeof(sbyte), PlcDataType.UInt8 => typeof(byte),
+                PlcDataType.Int8 => typeof(sbyte), PlcDataType.Byte or PlcDataType.UInt8 => typeof(byte),
                 PlcDataType.Int16 => typeof(short), PlcDataType.UInt16 => typeof(ushort),
                 PlcDataType.Int32 => typeof(int), PlcDataType.UInt32 => typeof(uint),
                 PlcDataType.Int64 => typeof(long), PlcDataType.UInt64 => typeof(ulong),
@@ -116,6 +159,7 @@ namespace IPC.Plc.Communication.Mqtt
             {
                 PlcDataType.BoolArray => PlcDataType.Bool,
                 PlcDataType.Int8Array => PlcDataType.Int8,
+                PlcDataType.ByteArray => PlcDataType.Byte,
                 PlcDataType.UInt8Array => PlcDataType.UInt8,
                 PlcDataType.Int16Array => PlcDataType.Int16,
                 PlcDataType.UInt16Array => PlcDataType.UInt16,

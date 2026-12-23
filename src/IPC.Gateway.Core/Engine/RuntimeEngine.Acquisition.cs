@@ -47,6 +47,7 @@ public sealed partial class RuntimeEngine
             {
                 subscriptionFallback = await TryEnsureDeviceSubscriptionAsync(state, client, generation, token).ConfigureAwait(false);
                 if (!IsCurrentGeneration(generation)) return;
+                if (token.IsCancellationRequested) return;
                 if (state.Client == null || !state.Client.IsConnected)
                 {
                     MarkDeviceUnavailableTagsOnce(state);
@@ -84,8 +85,8 @@ public sealed partial class RuntimeEngine
             if (!IsDue(tag, now)) continue;
             if (entry.Runtime.LastReadAttemptUtc == DateTime.MinValue)
                 lanes[(int)AcquisitionLane.Initial].Add(entry);
-            else if (subscriptionFallback && !IsConfigurationRefreshPending(tag.Id))
-                ScheduleNextSubscriptionFallback(state, entry.Group, tag, now);
+            // A due watchdog must perform a real read. Only a notification
+            // or a successful read may postpone its next deadline.
             else
                 lanes[(int)AcquisitionLane.Healthy].Add(entry);
         }
@@ -192,7 +193,7 @@ public sealed partial class RuntimeEngine
     private bool ShouldQueueRecoveryPoll(DeviceRuntimeState state, DateTime now)
     {
         if (state.IsIsolated) return true;
-        if (state.Subscription?.IsActive == true && string.IsNullOrEmpty(state.SubscriptionFingerprint)) return false;
+        if (NeedsSubscriptionWork(state, now)) return false;
         bool[] ready = new bool[3];
         foreach (CompiledTagRead entry in state.ReadPlan.Entries)
         {
@@ -204,7 +205,7 @@ public sealed partial class RuntimeEngine
             else if (IsDue(entry.Tag, now))
             {
                 if (entry.Runtime.LastReadAttemptUtc == DateTime.MinValue) ready[(int)AcquisitionLane.Initial] = true;
-                else if (state.Subscription?.IsActive != true || IsConfigurationRefreshPending(entry.Tag.Id)) ready[(int)AcquisitionLane.Healthy] = true;
+                else ready[(int)AcquisitionLane.Healthy] = true;
             }
         }
         for (int offset = 0; offset < AcquisitionOrder.Length; offset++)

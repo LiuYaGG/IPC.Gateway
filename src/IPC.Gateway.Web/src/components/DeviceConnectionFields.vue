@@ -201,6 +201,9 @@
             </a-select-option>
           </gateway-select>
         </a-form-item>
+        <a-form-item :label="tx('订阅队列长度')">
+          <gateway-number-input v-model="device.connection.opcUaQueueSize" :min="1" :max="1024" />
+        </a-form-item>
         <a-form-item :label="tx('自动信任证书')">
           <a-switch v-model:checked="device.connection.opcUaAutoTrustServerCertificate" />
         </a-form-item>

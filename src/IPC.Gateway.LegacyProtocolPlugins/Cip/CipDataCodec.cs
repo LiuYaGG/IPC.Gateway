@@ -288,6 +288,8 @@ namespace IPC.Plc.Communication.Cip
 
         private static byte[] EncodeBoolArray(string[] values)
         {
+            if (values.Length == 0)
+                throw new FormatException("CIP 布尔数组不能为空。");
             byte[] bytes = new byte[values.Length];
             for (int i = 0; i < values.Length; i++)
                 bytes[i] = ParseBool(values[i]) ? (byte)1 : (byte)0;
@@ -305,7 +307,7 @@ namespace IPC.Plc.Communication.Cip
             return stream.ToArray();
         }
 
-        private static string[] SplitValues(string text)
+        internal static string[] SplitValues(string text)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return new string[0];
@@ -313,14 +315,16 @@ namespace IPC.Plc.Communication.Cip
             return text.Split(new[] { ',', ';', '\r', '\n', '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        private static bool ParseBool(string text)
+        internal static bool ParseBool(string text)
         {
             string value = (text ?? string.Empty).Trim();
-            if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase) || value.Equals("on", StringComparison.OrdinalIgnoreCase))
+            if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("on", StringComparison.OrdinalIgnoreCase) || value.Equals("yes", StringComparison.OrdinalIgnoreCase))
                 return true;
-            if (value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase) || value.Equals("off", StringComparison.OrdinalIgnoreCase))
+            if (value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("off", StringComparison.OrdinalIgnoreCase) || value.Equals("no", StringComparison.OrdinalIgnoreCase))
                 return false;
-            return bool.Parse(value);
+            throw new FormatException("CIP 布尔值应使用 true/false、1/0、on/off 或 yes/no。");
         }
 
         private static void Require(byte[] data, int minLength)

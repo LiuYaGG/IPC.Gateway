@@ -114,6 +114,7 @@ public static class DeviceConfigComparer
             OpcUaSecurityPolicy = source.OpcUaSecurityPolicy ?? "None",
             OpcUaMessageSecurityMode = source.OpcUaMessageSecurityMode ?? "None",
             OpcUaAutoTrustServerCertificate = source.OpcUaAutoTrustServerCertificate,
+            OpcUaQueueSize = source.OpcUaQueueSize,
             OpcDaServerProgId = source.OpcDaServerProgId ?? string.Empty,
             OpcDaGroupName = source.OpcDaGroupName ?? string.Empty,
             DriverId = source.DriverId ?? string.Empty,

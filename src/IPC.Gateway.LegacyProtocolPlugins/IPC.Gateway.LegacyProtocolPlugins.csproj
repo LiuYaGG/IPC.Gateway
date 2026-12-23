@@ -19,13 +19,13 @@
   <ItemGroup>
     <PackageReference Include="Beckhoff.TwinCAT.Ads" Version="7.0.292" />
     <PackageReference Include="EEIP.NetStandard" Version="1.0.1" />
-    <PackageReference Include="Lextm.SharpSnmpLib" Version="12.5.7" />
+    <PackageReference Include="Lextm.SharpSnmpLib" Version="12.5.11" />
     <PackageReference Include="opendnp3" Version="3.1.2" GeneratePathProperty="true" ExcludeAssets="all" />
     <PackageReference Include="NModbus.Serial" Version="3.0.83" />
-    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="1.5.378.145" />
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="1.5.378.156" />
     <PackageReference Include="System.IO.Ports" Version="10.0.0" />
-    <PackageReference Include="BACnet" Version="3.0.2" />
-    <PackageReference Include="log4net" Version="3.3.0" />
+    <PackageReference Include="BACnet" Version="4.0.0" />
+    <PackageReference Include="log4net" Version="3.6.0" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
   </ItemGroup>
 

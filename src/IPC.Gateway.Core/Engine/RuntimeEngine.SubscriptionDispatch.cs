@@ -54,17 +54,12 @@ public sealed partial class RuntimeEngine
 
     private void EnqueueSubscriptionNotification(SubscriptionDispatchContext context, PlcSubscriptionUpdate update)
     {
-        if (update == null || context.Closed || _disposed || !context.IsActiveRequest(update.Request)) return;
-        // Once a driver has been detached, even a late native callback cannot
-        // retain another value or revive the old subscription's queue.
-        if (context.Subscription != null && !ReferenceEquals(context.State.Subscription, context.Subscription))
-        {
-            context.Close();
-            return;
-        }
+        if (update == null || context.Closed || _disposed) return;
+        // An initial callback can arrive between publishing the context and
+        // assigning State.Subscription. Drain checks identity on the actor.
         lock (context.SyncRoot)
         {
-            if (context.Closed || context.Fault != null) return;
+            if (context.Closed || context.Fault != null || !context.IsActiveRequestNoLock(update.Request)) return;
             try { context.Notifications.Enqueue(SubscriptionNotification.FromUpdate(update)); }
             catch (Exception ex) { context.Fault = "Subscription notification spool failed: " + ex.Message; }
         }
@@ -192,10 +187,7 @@ public sealed partial class RuntimeEngine
                 state.LastTaskStatus = "SubscriptionQueueFault";
                 state.LastTaskError = message;
                 state.NextSubscriptionRetryUtc = DateTime.UtcNow.AddMilliseconds(GetDeviceFailureRetryDelayMs(state.Config));
-                ForceReadableTagsDueNoLock(state, state.Config.Tags, DateTime.UtcNow);
-                foreach (GroupConfig group in state.Config.Groups)
-                    if (group != null && group.Enabled) ForceReadableTagsDueNoLock(state, group.Tags, DateTime.UtcNow);
-                state.NextPollUtc = DateTime.UtcNow;
+                ResumeSubscriptionPolling(state, DateTime.UtcNow);
                 InvalidateSubscriptionDispatcher(state);
             }
         }
@@ -234,13 +226,10 @@ public sealed partial class RuntimeEngine
             }
         }
 
-        public bool IsActiveRequest(PlcSubscriptionRequest request)
-        {
-            lock (SyncRoot)
-                return !Closed && _activeRequests.TryGetValue(request.Key, out PlcSubscriptionRequest? active) &&
-                    active.Address == request.Address && active.DataType == request.DataType &&
-                    active.ElementCount == request.ElementCount && active.ElementOffset == request.ElementOffset;
-        }
+        public bool IsActiveRequestNoLock(PlcSubscriptionRequest request) =>
+            _activeRequests.TryGetValue(request.Key, out PlcSubscriptionRequest? active) &&
+            active.Address == request.Address && active.DataType == request.DataType &&
+            active.ElementCount == request.ElementCount && active.ElementOffset == request.ElementOffset;
 
         public void Close()
         {

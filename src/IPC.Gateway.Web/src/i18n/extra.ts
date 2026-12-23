@@ -642,6 +642,7 @@ export const extraEnglish: Record<string, string> = {
   "值不能为空。": "A value is required.",
   重置人员密码: "Reset User Password",
   准备系统升级: "Prepare System Update",
+  订阅队列长度: "Subscription queue size",
   自动信任证书: "Automatically Trust Certificates",
   总窗口: "Total Window",
   最大影响行数: "Maximum Affected Rows",

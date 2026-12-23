@@ -87,6 +87,7 @@ namespace IPC.Plc.Communication.ModbusTcp
         {
             Disconnect();
             cancellationToken.ThrowIfCancellationRequested();
+            _ = GetUnitId(); // Reject invalid station numbers before contacting the endpoint.
 
             int port = _options.Port <= 0 ? 502 : _options.Port;
             if (_protocol == PlcProtocol.ModbusUdp)
@@ -936,8 +937,9 @@ namespace IPC.Plc.Communication.ModbusTcp
         {
             var factory = new ModbusFactory();
             var capture = PlcDiagnosticTrace.Current;
-            IModbusMaster master = capture == null ? factory.CreateMaster(client) :
-                factory.CreateIpMaster(new ModbusDiagnosticStream(new NModbus.IO.TcpClientAdapter(client), capture));
+            var stream = new ModbusWriteTrackingStream(new NModbus.IO.TcpClientAdapter(client));
+            IModbusMaster master = factory.CreateIpMaster(capture == null ? (NModbus.IO.IStreamResource)stream :
+                new ModbusDiagnosticStream(stream, capture));
             return new NModbusMasterAdapter(master, GetUnitId(), _options.TimeoutMilliseconds, _driverOptions);
         }
 

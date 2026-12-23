@@ -779,6 +779,7 @@ namespace IPC.Runtime.Configuration
                 OpcUaSecurityPolicy = source.OpcUaSecurityPolicy,
                 OpcUaMessageSecurityMode = source.OpcUaMessageSecurityMode,
                 OpcUaAutoTrustServerCertificate = source.OpcUaAutoTrustServerCertificate,
+                OpcUaQueueSize = source.OpcUaQueueSize,
                 OpcDaServerProgId = source.OpcDaServerProgId,
                 OpcDaGroupName = source.OpcDaGroupName,
                 DriverId = source.DriverId,

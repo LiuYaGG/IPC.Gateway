@@ -147,17 +147,20 @@ internal sealed class EthercatCoeClient(EthercatCoeDriver driver, PlcConnectionO
         string[] parts;
         if (PlcDataTypeHelper.IsArray(type))
         {
-            try
+            if (value.TrimStart().StartsWith("[", StringComparison.Ordinal))
             {
-                using var doc = JsonDocument.Parse(value);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() * (long)PlcDataTypeHelper.GetElementSize(type) != length)
-                    throw new PlcTagException("请以 JSON 数组写入整个 SDO 子项，元素总字节数需等于对象大小。");
-                parts = doc.RootElement.EnumerateArray().Select(v => v.ToString()).ToArray();
+                try
+                {
+                    using var doc = JsonDocument.Parse(value);
+                    parts = doc.RootElement.EnumerateArray().Select(v => v.ToString()).ToArray();
+                }
+                catch (JsonException) { throw new PlcTagException("数组值应为逗号分隔的数值或 JSON 数组。"); }
             }
-            catch (JsonException) { throw new PlcTagException("数组值应为 JSON 数组。"); }
+            else parts = value.Split(',', StringSplitOptions.TrimEntries);
         }
         else parts = [value];
-        if (parts.Length * PlcDataTypeHelper.GetElementSize(type) != length) throw new PlcTagException("写入数据的类型长度与 SDO 对象长度不符。");
+        if (parts.Length * (long)PlcDataTypeHelper.GetElementSize(type) != length)
+            throw new PlcTagException("写入数据的类型长度与 SDO 对象长度不符，请写入完整的子项。");
         try { return LittleEndianPlcValue.Encode(type, parts); }
         catch (Exception e) when (e is FormatException or OverflowException) { throw new PlcTagException("写入值超出 SDO 数据类型范围。"); }
     }

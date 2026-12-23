@@ -106,8 +106,11 @@ public sealed class PlcHaWrite
         return new PlcWriteRequestContext.Restore(() => Active.Value = old);
     }
 
-    public static ValueTask BeforeSegmentAsync() =>
-        Active.Value is { } frame ? frame.AuthorizeSegmentAsync() : ValueTask.CompletedTask;
+    public static ValueTask BeforeSegmentAsync()
+    {
+        PlcWriteDelivery.BeginSegment();
+        return Active.Value is { } frame ? frame.AuthorizeSegmentAsync() : ValueTask.CompletedTask;
+    }
     public static void BeforeSegment() => BeforeSegmentAsync().AsTask().GetAwaiter().GetResult();
 
     private async ValueTask AuthorizeSegmentAsync()
@@ -132,5 +135,49 @@ public sealed class PlcHaWrite
             _authority.RecordOutcome(attemptId, "NotDispatched");
             throw;
         }
+    }
+}
+
+// One logical call, shared with the driver's continuations and the synchronous I/O
+// worker. A queue admission or a preceding read-modify-write read is not a write.
+internal sealed class PlcWriteDelivery
+{
+    private static readonly AsyncLocal<PlcWriteDelivery?> Current = new();
+    private volatile bool armed;
+    internal volatile bool Sent;
+    internal IDisposable Enter()
+    {
+        var old = Current.Value;
+        Current.Value = this;
+        return new PlcWriteRequestContext.Restore(() => Current.Value = old);
+    }
+
+    internal static void BeginSegment()
+    {
+        if (Current.Value is not { } state) return;
+        state.Sent = false;
+        state.armed = true;
+    }
+
+    internal static void Transmitted()
+    {
+        if (Current.Value is { armed: true } state) state.Sent = true;
+    }
+
+    internal bool MissingReply(Exception error)
+    {
+        if (error is PlcProtocolException protocol) return protocol.ErrorCode == "WRITE_NO_REPLY";
+        if (!Sent) return false;
+        for (Exception? cause = error; cause != null; cause = cause.InnerException)
+        {
+            if (cause is TimeoutException or OperationCanceledException or EndOfStreamException) return true;
+            if (cause is System.Net.Sockets.SocketException socket &&
+                socket.SocketErrorCode is System.Net.Sockets.SocketError.TimedOut or
+                    System.Net.Sockets.SocketError.ConnectionReset or System.Net.Sockets.SocketError.ConnectionAborted or
+                    System.Net.Sockets.SocketError.Interrupted or System.Net.Sockets.SocketError.OperationAborted or
+                    System.Net.Sockets.SocketError.NetworkReset or System.Net.Sockets.SocketError.Shutdown)
+                return true;
+        }
+        return false;
     }
 }

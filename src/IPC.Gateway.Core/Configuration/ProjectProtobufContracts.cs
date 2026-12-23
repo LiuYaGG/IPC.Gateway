@@ -164,6 +164,7 @@ internal static class ProjectProtobufContracts
             .Add(18, nameof(global::IPC.Plc.Communication.Core.PlcConnectionOptions.OpcDaGroupName))
             .Add(19, nameof(global::IPC.Plc.Communication.Core.PlcConnectionOptions.DriverId))
             .Add(20, nameof(global::IPC.Plc.Communication.Core.PlcConnectionOptions.DriverOptionsJson))
+            .Add(21, nameof(global::IPC.Plc.Communication.Core.PlcConnectionOptions.OpcUaQueueSize))
             .UseConstructor = false;
         model.Add(typeof(global::IPC.Runtime.Configuration.ChannelConfig), false)
             .Add(1, nameof(global::IPC.Runtime.Configuration.ChannelConfig.Id))

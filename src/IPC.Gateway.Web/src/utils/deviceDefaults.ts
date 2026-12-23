@@ -53,6 +53,7 @@ export function createDefaultConnection(protocol = 'ModbusTcp'): PlcConnection {
     opcUaSecurityPolicy: 'None',
     opcUaMessageSecurityMode: 'None',
     opcUaAutoTrustServerCertificate: false,
+    opcUaQueueSize: 16,
     opcDaServerProgId: '',
     opcDaGroupName: 'IPC',
     driverId: '',
@@ -194,7 +195,7 @@ function applyProtocolDefaultsToConnection(connection: PlcConnection, protocol: 
   } else if (protocol === 'MqttClient') {
     setNetworkDefaults(connection, '127.0.0.1', 1883, 'Tcp', overwriteNetwork)
     const defaults =
-      '{"mqttClientId":"","mqttSubscribeFilter":"#","mqttPayloadMode":"Text","mqttUseTls":false,"mqttAllowUntrustedCertificates":false,"mqttQos":0,"mqttMaxValueAgeSeconds":0}'
+      '{"mqttClientId":"","mqttSubscribeFilter":"#","mqttPayloadMode":"Text","mqttUseTls":false,"mqttAllowUntrustedCertificates":false,"mqttQos":0,"mqttMaxValueAgeSeconds":60}'
     connection.driverOptionsJson = overwriteNetwork ? defaults : connection.driverOptionsJson || defaults
   } else if (protocol === 'Dnp3') {
     setNetworkDefaults(connection, '127.0.0.1', 20000, 'Tcp', overwriteNetwork)

@@ -12,6 +12,7 @@ namespace IPC.Plc.Communication.Dnp3
         public void BeginFragment(ResponseInfo info) { }
         public void EndFragment(ResponseInfo info) { }
         public bool TryGet(Dnp3Address address, out Dnp3CachedValue value) => _values.TryGetValue(address.ToString(), out value);
+        public void Invalidate(Dnp3Address address) => _values.TryRemove(address.ToString(), out _);
         public void Clear() => _values.Clear();
 
         public void Process(HeaderInfo info, IEnumerable<IndexedValue<Binary>> values) => Store(info, Dnp3PointType.Binary, values);

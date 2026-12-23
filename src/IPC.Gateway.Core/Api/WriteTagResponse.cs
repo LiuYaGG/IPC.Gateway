@@ -51,6 +51,7 @@ namespace IPC.Runtime.Api
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public IPC.Plc.Communication.Core.PlcWriteExecution? WriteExecution { get; set; }
         public bool Success { get; set; }
+        public bool OutcomeUnknown { get; set; }
         public string ChannelId { get; set; }
         public string DeviceId { get; set; }
         public string GroupId { get; set; }

@@ -216,88 +216,88 @@
       },
       "OPCFoundation.NetStandard.Opc.Ua": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "uk9RUquH1fQz4DdVkHgym9myd0JooQOc7zsnkaEjIoKjFg0fQLuyqmRC0rKfdRvSbCJa3JqpogN/MeDInZbcYg==",
+        "resolved": "1.5.378.156",
+        "contentHash": "s2ut4cgUqnkimNMd74O1yGg57qiHo9aMccixds8Cw7krZg7a5V0qgr1Vhw47t3gdf2+FjNUQl2IQ08yXck+x0Q==",
         "dependencies": {
-          "OPCFoundation.NetStandard.Opc.Ua.Client": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Configuration": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Gds.Client.Common": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Gds.Server.Common": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Server": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Types": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Client": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Configuration": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Gds.Client.Common": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Gds.Server.Common": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Server": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Types": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Client": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "iw2XUz5Fj6zTPgCtHmw2bBob0fTQAYTmXv8hLTHEz+7/NyNjtgQW3OCsQ+2EMZqLxkv1LU/MHmPCWwvguRqrgA==",
+        "resolved": "1.5.378.156",
+        "contentHash": "vQkaAX4JKaNxFERcp1ao9jo4358s5g7Ir58Ie55X/w0LuGTS12u6a2GoGsWSUPzjdAsdNLuPWUsFtO6WXO5ATA==",
         "dependencies": {
           "BitFaster.Caching": "2.6.0",
-          "OPCFoundation.NetStandard.Opc.Ua.Configuration": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Configuration": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Configuration": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "vwikWMdCt0oyMP6LINsfItVZOgCS24wi7sCl+n03JrxwRX1KZGS4EwoCMeqz8oxy1pZkbUr8yD8bPma8emIzbw==",
+        "resolved": "1.5.378.156",
+        "contentHash": "N2Wkmkp4bWgmq0eS9ZbHwD6A1hV2h0Nr0CMGO6EqkZs1Jh3ntNTnLJSR4MPrKifgY9Yz7/DnH6jQhJAUxrpq4g==",
         "dependencies": {
-          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Core": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "7skS4Uk8UuHAlEq5nxlaP+01K4My5SmTw2CdiqRqi8iKkcDwqKysM1ydVDw8AMnJPlCWr/UV9zvEotX8yH9KAg==",
+        "resolved": "1.5.378.156",
+        "contentHash": "gJz1u06tNlBFQY/fX1B7ajj+bFkGey5tD4EAZJhIvOi5BpOd+TUFIu/DBVijhnYc+YNyK0E+RZuoEyCu3N/l+w==",
         "dependencies": {
           "Microsoft.Extensions.Logging": "10.0.8",
           "Newtonsoft.Json": "13.0.4",
-          "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Types": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Types": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Gds.Client.Common": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "Bs5gYRJW1j++pPN6ZNwLOm/yl/GmdNE/RIY9gIzWza+tF1LkpUNuv2fSzfG5u80QvgtunHFNsZcFFPv84k0q7w==",
+        "resolved": "1.5.378.156",
+        "contentHash": "F1nfBQfQO0oGHvYPTC8fOSgqsrNT3S/dZKQG02/Xkz+wJl0vSGpQ+bB+0gzPKiaeVrGCxWs3d2d3FI5lsYzBxA==",
         "dependencies": {
-          "OPCFoundation.NetStandard.Opc.Ua.Client": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Client": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Gds.Server.Common": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "fC6yhckc08a9U3E1xmldG6eJYARhcChBdMh9LwPZhj5AAD5YnB0KAbLxKX5hxUzXihFv4UPgkRghMtKRnLFkCw==",
+        "resolved": "1.5.378.156",
+        "contentHash": "v/ZFFmyCDRgKTbzLKYsNjeV4YcryZUs0mS7Baiihp010IodTjn0+fn55dBETxDBaLTtwUrphGzigk0vYsF0fpQ==",
         "dependencies": {
-          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Server": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Server": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Security.Certificates": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "FKQkB7CT3AHAzKMuKG1LpgRKnBr+885s2Bk0t7G0K+Xxu5nYrdPODlQmzqkhHHjUvERrKur0aL8zzDnMIzQX7A==",
+        "resolved": "1.5.378.156",
+        "contentHash": "5GAhgHTantBMKAm8MdEFdMFF2tqpMOzDgwAt6yHa653rMw5ed3M0cr2uBsfBX7v6aX6jbBx0r0xum5E6tWNFyg==",
         "dependencies": {
-          "OPCFoundation.NetStandard.Opc.Ua.Types": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Types": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Server": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "nF4sMV2+mJIUUXFUTvtoniGMWyWmN2OEdYppMoWQL6uBhC5sWJaK/bE3/aWM4GhimzG8ftHyrzj9DzkMzoaCbg==",
+        "resolved": "1.5.378.156",
+        "contentHash": "whwGtIT/Md/E4KkPa3FZ23z2hjydoSJwFSKj84cwV2QP93Op2gNEGleqeimSuEbzNi3zzSR+DPHvOQBPLiJnxQ==",
         "dependencies": {
-          "OPCFoundation.NetStandard.Opc.Ua.Configuration": "1.5.378.145",
-          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.145"
+          "OPCFoundation.NetStandard.Opc.Ua.Configuration": "1.5.378.156",
+          "OPCFoundation.NetStandard.Opc.Ua.Core": "1.5.378.156"
         }
       },
       "OPCFoundation.NetStandard.Opc.Ua.Types": {
         "type": "Transitive",
-        "resolved": "1.5.378.145",
-        "contentHash": "wlTCLEQnvlJHjpV5Bl7a/9gGAKN0lpxkeRaQk5/tQ+Y4Pty7tOQ/0bUGBto70wajxU6TueVHvggK6mb6LrHusA==",
+        "resolved": "1.5.378.156",
+        "contentHash": "YFE42PxZvdZ09wNGwrGKoJwU05a1DJbOMVTBdeWoe1Nnb0RXjzTMzQ2I4uFK1ZDrxgNW+ykH6IqMTZUNl8IJKg==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.8"
         }
@@ -455,7 +455,7 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.8, )",
           "MySqlConnector": "[2.6.1, )",
           "NModbus": "[3.0.83, )",
-          "OPCFoundation.NetStandard.Opc.Ua": "[1.5.378.145, )",
+          "OPCFoundation.NetStandard.Opc.Ua": "[1.5.378.156, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.3, )",
           "SqlSugarCore": "[5.1.4.214, )",
           "SqlSugarCore.MySqlConnector": "[5.1.4.92, )",
