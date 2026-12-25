@@ -85,7 +85,8 @@ public sealed partial class GatewayAlarmJournal
     private readonly IGatewayDatabaseOwner? _owner;
     private readonly SharedAlarmJournal? _shared;
     private readonly IGatewayRuleAlarmObserver? _ruleAlarmObserver;
-    private SharedAlarmJournal? Shared => _owner?.IsCluster == true || _owner?.ManagedStandalone == true ? _shared : null;
+    private SharedAlarmJournal? Shared => _owner is { IsCluster: true } or { ManagedStandalone: true } or { StandaloneDatabaseId: not null }
+        ? _shared : null;
     internal long? CurrentEpoch => Shared != null ? _owner!.Epoch : null;
     internal bool MayPersist(long? expected) =>
         expected==CurrentEpoch && (Shared == null || _owner!.CanRunBusiness);

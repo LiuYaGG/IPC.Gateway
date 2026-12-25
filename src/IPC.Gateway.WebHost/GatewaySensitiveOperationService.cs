@@ -85,7 +85,7 @@ public sealed class GatewaySensitiveOperationMiddleware(RequestDelegate next)
             path=="/api/security/driver-trust" ||
             path=="/api/ha/disaster" ||
             path=="/api/ha/transport/prepare" || path=="/api/ha/transport/apply" ||
-            path=="/api/ha/cluster-switch" ||
+            path=="/api/ha/cluster-switch" || path=="/api/ha/detach" ||
             path=="/api/auth/password" || path.StartsWith("/api/auth/users") || path.StartsWith("/api/auth/roles");
     }
     public async Task InvokeAsync(HttpContext context,GatewaySensitiveOperationService approvals)

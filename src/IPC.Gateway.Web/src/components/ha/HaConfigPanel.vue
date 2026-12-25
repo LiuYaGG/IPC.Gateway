@@ -69,6 +69,9 @@
     <a-alert v-else-if="cancelled" type="info" show-icon :message="haLabel(cancelled)" />
     <HaTransportPlan v-if="canManage" :draft-version="draftVersion" :dirty="dirty" :saved="saved" :locked="readonly" :scope="scope"
       :switch-state="switchState" :status="status" :transport-changed="transportChanged" @lock="transportPlanLocked=$event" @changed="transportUpdated" />
+    <HaDetachPanel v-if="canManage && embedded && detach?.reasonCode!=='HA_DETACH_NOT_CONFIGURED' && (detach || detachError)"
+      :state="detach" :error="detachError" :active="active" :scope="scope" :status="status" :switch-state="switchState"
+      :locked="loading || busy || !!operationId || transportPlanLocked" @changed="emit('detachChanged',$event)" />
     <a-modal v-model:open="confirmOpen" centered :title="tx(online ? '应用高可用配置' : '启用高可用')" :ok-text="tx('确认应用')" :cancel-text="tx('取消')" :confirm-loading="busy" @ok="apply">
       <p>{{ form.name }} · {{ tx('首选业务节点') }} {{ form.preferredNode }} · {{ tx('草稿版本') }} {{ draftVersion }}</p>
       <p>{{ tx(online ? '已授予的旧租约会按原安全期限结束。' : '先等待对端退出单机业务，再交接本机业务。交接期间会暂停新的 PLC 写入。') }}</p>
@@ -82,15 +85,16 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { locale, tx } from '../../i18n'
 import { NetworkRequestError } from '../../api'
-import { haGet, haSend, haLabel, haCheckDetails, newHaId, type ConfigState, type HaCheck, type HaConfig, type HaOperation, type HaStatus, type HaClusterSwitch as ClusterSwitchState } from '../../haApi'
+import { haGet, haSend, haLabel, haCheckDetails, newHaId, type ConfigState, type HaCheck, type HaConfig, type HaOperation, type HaStatus, type HaDetachStatus, type HaClusterSwitch as ClusterSwitchState } from '../../haApi'
 import { usePermissions, PERMISSIONS } from '../../utils/permissions'
 import HaOperationStatus from './HaOperationStatus.vue'
 import HaClusterSwitch from './HaClusterSwitch.vue'
 import HaMemberFields from './HaMemberFields.vue'
 import HaTransportPlan from './HaTransportPlan.vue'
-const props = defineProps<{ status: HaStatus | null; scope: string; embedded:boolean }>()
+import HaDetachPanel from './HaDetachPanel.vue'
+const props = defineProps<{ status: HaStatus | null; scope: string; embedded:boolean; active:boolean; detach?:HaDetachStatus; detachError:string }>()
 function l(zh:string,en:string){return locale.value==='zh-CN'?zh:en}
-const emit = defineEmits<{ changed: []; openSetup: [] }>()
+const emit = defineEmits<{ changed: []; openSetup: []; detachChanged: [state?:HaDetachStatus] }>()
 const { hasPermission } = usePermissions()
 const canManage = computed(() => hasPermission(PERMISSIONS.haConfigManage))
 const nodeChoices = ['A','B'].map(value => ({ label:value, value }))

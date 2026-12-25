@@ -27,6 +27,9 @@
         <a-alert v-else-if="status.configured && !gatewayRequest" type="info" show-icon :message="l('本机已完成组网，请登录本机网关编辑高可用草稿。','This host is enrolled. Sign in to its gateway to edit the HA draft.')">
           <template #description><a v-if="gatewayManagementUrl" :href="gatewayManagementUrl" target="_blank" rel="noopener noreferrer">{{ l('打开本机网关','Open local gateway') }}</a></template>
         </a-alert>
+        <a-alert v-else-if="status.reservedClusterId && !status.configured" type="info" show-icon
+          :message="tx('重新组网将使用新的集群 ID 和节点身份。')"
+          :description="tx('重新组网时，本机将作为新集群的 A。请为 B 和 C 创建全新身份，不要复用旧组网目录。')" />
         <a-alert v-if="gatewayRequest && status.role==='B' && !status.configured" type="info" show-icon :message="l('B 等待加入集群。生成本机配对码后，请在 A 的高可用配置中登记 B 和 C。','B is waiting to join the cluster. Generate its pairing code, then register B and C in HA configuration on A.')" />
         <div class="setup-grid">
           <a-card :title="l('本机节点身份','Local node identities')">
@@ -68,7 +71,7 @@
             <a-form v-else-if="!status?.configured && !committed" layout="vertical" @submit.prevent="requestCommit">
               <div class="setup-fields">
                 <a-form-item :label="tx('集群名称')"><a-input v-model:value="cluster.name" :disabled="busy" :maxlength="120" /></a-form-item>
-                <a-form-item :label="tx('集群 ID')"><a-input v-model:value="cluster.clusterId" :disabled="busy" :maxlength="120" /></a-form-item>
+                <a-form-item :label="tx('集群 ID')"><a-input v-model:value="cluster.clusterId" :disabled="busy" :maxlength="120" :readonly="!!status?.reservedClusterId" /></a-form-item>
               </div>
               <a-form-item :label="tx('稳定业务地址')"><a-input v-model:value="cluster.businessUrl" :disabled="busy" placeholder="https://gateway.example/" /></a-form-item>
               <a-form-item :label="tx('首选业务节点')"><a-radio-group v-model:value="cluster.preferredNode" :disabled="busy"><a-radio-button value="A">A</a-radio-button><a-radio-button value="B">B</a-radio-button></a-radio-group></a-form-item>
@@ -106,7 +109,7 @@ import { haGet, haSend, type ConfigState } from '../../haApi'
 
 type NodeId='A'|'B'|'C'
 type Member={nodeId:NodeId;clientUrl:string;peerUrl:string;gatewayUrl:string}
-type Status={roles:Member[];clusterId?:string;configured:boolean;pairPort:number;enabled?:boolean;role?:'A'|'B';restartRequired?:boolean}
+type Status={roles:Member[];clusterId?:string;reservedClusterId?:string;configured:boolean;pairPort:number;enabled?:boolean;role?:'A'|'B';restartRequired?:boolean}
 type CommitResult={members:Member[];configDirectory:string}
 const props=withDefaults(defineProps<{
   active?:boolean
@@ -187,7 +190,8 @@ async function readStatus(){
     configState.value=await haGet<ConfigState>('config',controller.signal)
     chooseRole(value.role || value.roles[0]?.nodeId || 'A')
   }
-  if(!cluster.value.clusterId)cluster.value.clusterId=value.clusterId||''
+  if(value.reservedClusterId)cluster.value.clusterId=value.reservedClusterId
+  else if(!cluster.value.clusterId)cluster.value.clusterId=value.clusterId||''
   if(!editableRoles.value.includes(identity.nodeId) && editableRoles.value.length)chooseRole(editableRoles.value[0])
   if(pairable.value.length&&!pairable.value.some(r=>r.nodeId===codeNode.value))codeNode.value=pairable.value[0].nodeId
 }

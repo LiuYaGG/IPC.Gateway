@@ -24,6 +24,36 @@ internal sealed class HaBusinessMiddleware(RequestDelegate next)
             request.Path.StartsWithSegments("/api/maintenance/updates") &&
             (path.Equals("/api/maintenance/updates/apply",StringComparison.OrdinalIgnoreCase) ||
              path.EndsWith("/prepare",StringComparison.OrdinalIgnoreCase));
+        bool lifecycleAction = updateAction || (request.Path.StartsWithSegments("/api/ha") &&
+            !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsOptions(request.Method));
+        if (lifecycleAction)
+        {
+            await drafts.LifecycleGate.WaitAsync(context.RequestAborted);
+            try
+            {
+                if (client.PendingDetach != null && !path.Equals("/api/ha/detach",StringComparison.OrdinalIgnoreCase))
+                {
+                    await HaManagementEndpoints.Error(409,"HA_DETACH_RESTART_REQUIRED","解除组网已提交，请重启本机网关服务。").ExecuteAsync(context);
+                    return;
+                }
+                if (member.Detached && !context.RequestServices.GetRequiredService<GatewayStartupState>().IsReady)
+                {
+                    await HaManagementEndpoints.Error(409,"HA_DETACH_NOT_READY","请等待本机单机业务库交接完成。").ExecuteAsync(context);
+                    return;
+                }
+                await ContinueAsync(context, client, drafts, transport, member, updateAction);
+            }
+            finally { drafts.LifecycleGate.Release(); }
+            return;
+        }
+        await ContinueAsync(context, client, drafts, transport, member, false);
+    }
+
+    private async Task ContinueAsync(HttpContext context,GatewayHaClient client,HaDraftStore drafts,
+        HaTransportManagementService transport,EmbeddedGatewayMember member,bool updateAction)
+    {
+        var request = context.Request;
+        string path = (request.Path.Value ?? "").TrimEnd('/');
         JsonElement? updateClusterState = null;
         if (updateAction)
         {
@@ -91,6 +121,8 @@ internal sealed class HaBusinessMiddleware(RequestDelegate next)
     internal static async Task<JsonElement?> ValidateUpdateStateAsync(GatewayHaClient client,HaDraftStore drafts,
         HaTransportManagementService transport,EmbeddedGatewayMember member,CancellationToken cancellationToken)
     {
+        if (client.PendingDetach != null)
+            throw new HaManagementError(409,"HA_DETACH_RESTART_REQUIRED","解除组网已提交，请先重启本机网关服务。");
         // Emergency authority deliberately looks like a singleton. Always check
         // local and consensus migration state before the IsCluster shortcut.
         if (client.DisasterTakeover != null)

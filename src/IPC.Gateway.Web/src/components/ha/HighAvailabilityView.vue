@@ -5,16 +5,18 @@
       <div class="ha-actions">
         <a-button v-if="businessLink" :href="businessLink" target="_blank" rel="noopener noreferrer">{{ tx('打开业务入口') }}</a-button>
         <a-button :loading="loading" @click="reload">{{ tx('刷新') }}</a-button>
-        <a-button v-if="canSwitch && cluster && !modeChanging && !single" type="primary" :disabled="!status?.canStartSwitchover || !!operationId" @click="openSwitch">
+        <a-button v-if="canSwitch && cluster && !modeChanging && !single && !pendingRestart" type="primary" :disabled="!status?.canStartSwitchover || !!operationId" @click="openSwitch">
           {{ tx('计划切换') }}
         </a-button>
       </div>
     </div>
     <a-alert v-if="error" show-icon type="warning" :message="error" />
-    <a-alert v-if="single" type="info" show-icon :message="tx('双机热备已关闭')+' · '+tx('单机业务节点')+' '+single" />
+    <a-alert v-if="pendingRestart" type="warning" show-icon :message="tx('解除组网待重启')"
+      :description="tx('请手动重启本机网关服务。重启后本机将保留业务配置和数据，以普通单机运行。')" />
+    <a-alert v-else-if="single" type="info" show-icon :message="tx('双机热备已关闭')+' · '+tx('单机业务节点')+' '+single" />
     <a-alert v-else-if="modeChanging" type="info" show-icon :message="tx(status?.clusterSwitch?.phase==='Disabling'?'正在关闭双机热备':'正在启用双机热备')" />
-    <a-alert v-else-if="status && !cluster && !disaster" type="info" show-icon :message="tx('当前为单机模式')">
-      <template v-if="canManage" #action><a-button type="link" @click="tab='config'">{{ tx('开始配置') }}</a-button></template>
+    <a-alert v-else-if="detached || (status && !cluster && !disaster)" type="info" show-icon :message="tx(detached?'本机已解除组网，当前为普通单机。':'当前为单机模式')">
+      <template v-if="canManage && tab!=='config'" #action><a-button type="link" @click="tab='config'">{{ tx(detached?'重新组网':'开始配置') }}</a-button></template>
     </a-alert>
     <a-alert v-if="cluster && unavailable && !disaster" show-icon type="warning" :message="tx('无法核实当前主机，新的 PLC 写入已禁止。')" />
     <a-alert v-if="disaster" show-icon type="warning" :message="tx('当前使用人工灾难接管授权，请保持其他业务网关停机或隔离。')" />
@@ -57,11 +59,17 @@
         </section>
       </a-tab-pane>
       <a-tab-pane key="records" :tab="tx('切换记录')"><HaRecords v-if="visited.has('records')" :active="activeView && tab==='records'" /></a-tab-pane>
-      <a-tab-pane key="disaster" :tab="tx('人工灾难接管')"><HaDisasterTakeoverPanel v-if="visited.has('disaster')" :active="activeView && tab==='disaster'" :scope="scope" @changed="reload" /></a-tab-pane>
+      <a-tab-pane key="disaster" :tab="tx('人工灾难接管')" :disabled="pendingRestart"><HaDisasterTakeoverPanel v-if="visited.has('disaster') && !pendingRestart" :active="activeView && tab==='disaster'" :scope="scope" @changed="reload" /></a-tab-pane>
       <a-tab-pane key="config" :tab="tx('高可用配置')">
-        <template v-if="visited.has('config')">
+        <section v-if="pendingRestart" class="ha-panel">
+          <h3>{{ tx('恢复普通单机运行') }} · {{ tx('节点') }} {{ detach?.nodeId }}</h3>
+          <p>{{ formatMessage('请保持网关 {0} 停机并隔离，避免两台网关同时采集或写入 PLC。',[detach?.nodeId==='A'?'B':'A']) }}</p>
+          <p>{{ tx('重新组网时，本机将作为新集群的 A。请为 B 和 C 创建全新身份，不要复用旧组网目录。') }}</p>
+        </section>
+        <template v-else-if="visited.has('config')">
           <HaSetup v-if="canManage && (setupMode===null || setupMode==='review')" :gateway-request="setupRequest" :active="activeView && tab==='config'" :review="setupMode==='review'" @ready="setupReady" @draft-saved="setupDraftSaved" />
           <HaConfigPanel ref="configPanel" v-if="!canManage || setupMode!==null" v-show="!canManage || setupMode!=='review'" :status="status" :scope="scope"
+            :detach="detach" :detach-error="detachError" :active="activeView && tab==='config' && setupMode!=='review'" @detach-changed="detachChanged"
             :embedded="setupMode==='embedded' || setupMode==='review'" @open-setup="setupMode='review'" @changed="reload" />
         </template>
       </a-tab-pane>
@@ -79,7 +87,7 @@
         </template>
         <dt>{{ tx('阻塞原因') }}</dt><dd>{{ selected.reasonCodes?.map(haLabel).join(' · ') || '—' }}</dd>
       </dl>
-      <div v-if="canMaintain && cluster && selected && !modeChanging && !single">
+      <div v-if="canMaintain && cluster && selected && !modeChanging && !single && !pendingRestart">
         <a-alert v-if="maintenanceMessage" show-icon type="info" :message="maintenanceMessage" />
         <p v-if="maintenanceBlocked" class="ha-note">{{ maintenanceBlocked }}</p>
         <a-form layout="vertical">
@@ -105,8 +113,8 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { tx } from '../../i18n'
-import { haGet, haSend, haLabel, newHaId, type HaStatus, type HaCheck, type HaOperation } from '../../haApi'
+import { formatMessage, tx } from '../../i18n'
+import { haGet, haSend, haLabel, newHaId, type HaStatus, type HaCheck, type HaOperation, type HaDetachStatus } from '../../haApi'
 import { HttpRequestError, NetworkRequestError, SessionExpiredError } from '../../api'
 import { formatDateTime } from '../../utils/format'
 import { usePermissions, PERMISSIONS } from '../../utils/permissions'
@@ -122,6 +130,9 @@ const { hasPermission }=usePermissions()
 const canSwitch=computed(()=>hasPermission(PERMISSIONS.haSwitchover)), canManage=computed(()=>hasPermission(PERMISSIONS.haConfigManage))
 const canMaintain = computed(() => hasPermission(PERMISSIONS.haMaintenance))
 const status=ref<HaStatus|null>(null), tab=ref('overview'),visited=reactive(new Set(['overview']))
+const detach=ref<HaDetachStatus>(), detachError=ref('')
+const pendingRestart=computed(()=>detach.value?.state==='PendingRestart')
+const detached=computed(()=>detach.value?.state==='Detached')
 const activeView=ref(true), setupMode=ref<'embedded'|'legacy'|'review'|null>(null)
 const configPanel=ref<InstanceType<typeof HaConfigPanel>|null>(null)
 async function setupDraftSaved(){
@@ -185,8 +196,35 @@ async function setMaintenance(){
   finally {maintenanceBusy.value=false}
 }
 let running=false,timer:number|undefined,req:AbortController|undefined
+let detachRequest:AbortController|undefined
+async function refreshDetach(){
+  if(detachRequest || !running || document.hidden)return
+  const c=new AbortController();detachRequest=c
+  try{
+    const next=await haGet<HaDetachStatus>('detach',c.signal)
+    if(c.signal.aborted)return
+    if((pendingRestart.value && next.state!=='PendingRestart') || (next.state==='Detached' && !detached.value))setupMode.value=null
+    detach.value=next;detachError.value=''
+  }catch(e){
+    if(c.signal.aborted)return
+    if(!detach.value && e instanceof HttpRequestError && e.status===404)return
+    detachError.value=e instanceof Error?e.message:String(e)
+  }finally{if(detachRequest===c)detachRequest=undefined}
+}
+function detachChanged(next?:HaDetachStatus){
+  detachRequest?.abort();detachRequest=undefined
+  if(next){detach.value=next;detachError.value=''}
+  else void refreshDetach()
+}
+watch(pendingRestart,pending=>{
+  if(!pending)return
+  switchOpen.value=false
+  if(tab.value==='disaster')tab.value='config'
+})
 async function reload(){
-  if(!running || req || document.hidden)return
+  if(!running || document.hidden)return
+  void refreshDetach()
+  if(req)return
   const c=new AbortController();req=c;loading.value=true
   try{
     const next=await haGet<HaStatus>('status',c.signal)
@@ -208,7 +246,7 @@ async function reload(){
 }
 function visibility(){if(!document.hidden)void reload()}
 function start(){if(running)return;running=true;activeView.value=true;void reload();timer=window.setInterval(reload,4000);document.addEventListener('visibilitychange',visibility)}
-function stop(){running=false;activeView.value=false;window.clearInterval(timer);req?.abort();req=undefined;document.removeEventListener('visibilitychange',visibility)}
+function stop(){running=false;activeView.value=false;window.clearInterval(timer);req?.abort();req=undefined;detachRequest?.abort();detachRequest=undefined;document.removeEventListener('visibilitychange',visibility)}
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop)
 const storeKey='ipc.ha.switchover.'+props.scope
 const authSessionKey='ipc.gateway.auth-session'

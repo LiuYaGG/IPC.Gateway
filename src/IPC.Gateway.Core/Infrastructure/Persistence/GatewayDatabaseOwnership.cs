@@ -6,6 +6,8 @@ namespace IPC.Gateway.Core.Infrastructure.Persistence;
 public interface IGatewayDatabaseOwner : IPlcWriteAttemptAuthorizer
 {
     bool ManagedStandalone => false;
+    // After detachment the business database is reserved for this gateway's next enrollment.
+    string? StandaloneDatabaseId => null;
     string ClusterId { get; }
     string NodeId { get; }
     string InstanceId { get; }
@@ -36,7 +38,21 @@ internal static class GatewayDatabaseOwnership
                 throw new PlcWriteDeniedException("HA_NOT_ACTIVE");
             return;
         }
-        if (owner?.IsCluster != true) return;
+        if (owner == null) return;
+        if (!owner.IsCluster)
+        {
+            if (owner.StandaloneDatabaseId is not { } reserved) return;
+            if (string.IsNullOrWhiteSpace(reserved) || owner.Epoch != 0 || !owner.CanRunBusiness)
+                throw new PlcWriteDeniedException("HA_NOT_ACTIVE");
+            // A new HA epoch must fence even an already admitted standalone transaction.
+            int locked = db.Ado.ExecuteCommand(
+                "update gateway_ha_owner set revision=revision+1 where slot=1 and cluster_id=@cluster and epoch=0",
+                new SugarParameter("@cluster", reserved));
+            if (locked != 1) throw new PlcWriteDeniedException("HA_DATABASE_EPOCH_CONFLICT");
+            if (owner.IsCluster || owner.ManagedStandalone || owner.Epoch != 0 || owner.StandaloneDatabaseId != reserved || !owner.CanRunBusiness)
+                throw new PlcWriteDeniedException("HA_NOT_ACTIVE");
+            return;
+        }
         if (!owner.CanRunBusiness) throw new PlcWriteDeniedException("HA_NOT_ACTIVE");
         const string sql = "update gateway_ha_owner set revision=revision+1 where slot=1 and cluster_id=@cluster and instance_id=@instance and epoch=@epoch";
         if (db.Ado.ExecuteCommand(sql, Parameters(owner)) != 1) throw new PlcWriteDeniedException("HA_DATABASE_EPOCH_CONFLICT");

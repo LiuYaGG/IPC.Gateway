@@ -319,6 +319,7 @@ public sealed class GatewayRuntimeHostedService(
 
     private async Task<IGatewayApplicationService> ResolveGatewayAfterDatabaseReadyAsync(string stage, CancellationToken token)
     {
+        var member = services.GetRequiredService<EmbeddedGatewayMember>();
         long retryBegan = Stopwatch.GetTimestamp();
         int failedAttempts = 0;
         while (true)
@@ -326,6 +327,13 @@ public sealed class GatewayRuntimeHostedService(
             token.ThrowIfCancellationRequested();
             try
             {
+                if (member.Detached && member.PreviousSite is { } receipt)
+                {
+                    GatewayStartupTiming.Measure("解除组网并核对单机业务库", () =>
+                        IPC.EdgeGateway.GatewayAlarmJournal.CompleteDetach(
+                            services.GetRequiredService<IPC.Gateway.Core.Infrastructure.Persistence.SqlSugarConnectionFactory>(),
+                            receipt.PreviousClusterId, receipt.DatabaseEpoch, receipt.NextClusterId));
+                }
                 return GatewayStartupTiming.Measure(stage, services.GetRequiredService<IGatewayApplicationService>);
             }
             catch (Exception ex)

@@ -48,6 +48,7 @@ internal static partial class HaManagementEndpoints
         });
         group.MapGet("/capabilities",(HaManagementService service)=>Ok(service.Capabilities()));
         MapDisasterManagement(group);
+        MapDetachment(group);
         group.MapTransportManagement();
         MapProvisioning(group);
         group.MapGet("/status",async (HttpContext ctx, HaManagementService service)=>
@@ -119,6 +120,7 @@ internal static partial class HaManagementEndpoints
         {
             var state = member.Setup?.Status();
             return Ok(new { member.Enabled, member.Role, roles = state?.Roles ?? [], clusterId = state?.ClusterId,
+                reservedClusterId = member.Detached ? member.PreviousSite?.NextClusterId : null,
                 configured = state?.Configured ?? false, restartRequired = state?.Configured == true && !member.Loaded,
                 pairPort = state?.PairPort ?? 7381 });
         }).Needs(GatewayPermissions.ViewHa);
@@ -129,7 +131,11 @@ internal static partial class HaManagementEndpoints
         api.MapPost("/code", async (RoleChoice input, EmbeddedGatewayMember member, CancellationToken ct) =>
             Ok(await Setup(member).IssueCodeAsync(input, ct))).Needs(GatewayPermissions.ManageHaConfig);
         api.MapPost("/commit", async (CreateCluster input, EmbeddedGatewayMember member, CancellationToken ct) =>
-            Ok(await Setup(member).CommitAsync(input, ct))).Needs(GatewayPermissions.ManageHaConfig);
+        {
+            if (member.PreviousSite is { } receipt && input.ClusterId != receipt.NextClusterId)
+                return Error(409,"HA_DETACH_CLUSTER_CHANGED","请使用本机为重新组网预留的集群 ID。");
+            return Ok(await Setup(member).CommitAsync(input, ct));
+        }).Needs(GatewayPermissions.ManageHaConfig);
     }
 
     private sealed record TransferCheck(bool Passed, HaCheck[] Checks);

@@ -59,6 +59,7 @@ internal sealed class HaDraftStore(IConfiguration configuration, IHostEnvironmen
         configuration["Gateway:HighAvailability:StateDirectory"] ?? Path.Combine(host.ContentRootPath, "Data", "HighAvailability"),
         AppContext.BaseDirectory), "management.json");
     public SemaphoreSlim Gate { get; } = new(1, 1);
+    public SemaphoreSlim LifecycleGate { get; } = new(1, 1);
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public HaLocalState Read()

@@ -178,7 +178,7 @@ internal sealed class HaDisasterTakeoverService : BackgroundService
         await base.StopAsync(cancellationToken);
     }
 
-    private async Task<HaDisasterPeer[]> ProbePeersAsync(CancellationToken token)
+    internal HaMember[] RegisteredPeers()
     {
         if (_client.Endpoints.Count != 3 || _client.NodeId is not ("A" or "B")) return [];
         var active = _store.Read().LastActive;
@@ -197,7 +197,12 @@ internal sealed class HaDisasterTakeoverService : BackgroundService
         var peers = members.Where(m => m.NodeId != _client.NodeId).ToArray();
         if (!peers.Select(m => m.NodeId).ToHashSet(StringComparer.Ordinal).SetEquals(new[] { "A", "B", "C" }.Where(n => n != _client.NodeId)))
             return [];
-        return await Task.WhenAll(peers.Select(async member =>
+        return peers;
+    }
+
+    private async Task<HaDisasterPeer[]> ProbePeersAsync(CancellationToken token)
+    {
+        return await Task.WhenAll(RegisteredPeers().Select(async member =>
         {
             if (!Uri.TryCreate(member.ClientUrl, UriKind.Absolute, out var endpoint) || endpoint.Scheme != "https" ||
                 !Uri.TryCreate(member.PeerUrl, UriKind.Absolute, out var peerEndpoint) || peerEndpoint.Scheme != "https" ||

@@ -7,13 +7,18 @@ namespace IPC.Gateway.HighAvailability;
 
 public sealed partial class GatewayHaClient
 {
-    private sealed record LocalMode(long Generation, string Role, bool Final);
+    private sealed record LocalMode(long Generation, string Role, bool Final, DetachRecord? Retirement = null);
+    public sealed record DetachRecord(string OperationId, string PreviousClusterId, string NodeId,
+        long Generation, long DatabaseEpoch, string NextClusterId, DateTimeOffset CreatedUtc);
     private sealed record StoredMode(string ClusterId, string NodeId, LocalMode Mode);
     private volatile LocalMode _localMode = new(-1, "Cluster", false);
     private FileStream? _modeFile;
     private bool _businessPeriod;
     private volatile bool _alarmImportComplete;
-    public bool ManagedStandalone => DisasterTakeoverActive || _localMode.Role == "Standalone";
+    public bool ManagedStandalone => DisasterTakeoverActive || _localMode.Role is "Standalone" or "Retired";
+    public string? StandaloneDatabaseId { get; }
+    public DetachRecord? PendingDetach => _localMode.Retirement;
+    public long? StandaloneGeneration => _localMode is { Role: "Standalone", Final: true } mode ? mode.Generation : null;
     public bool IsParked => !DisasterTakeoverActive && _localMode.Role == "Parked";
 
     private void OpenModeState()
@@ -29,18 +34,61 @@ public sealed partial class GatewayHaClient
             if (dir.Parent != null) SyncDirectory(dir.Parent.FullName);
         }
         if (_modeFile.Length == 0) return;
-        if (_modeFile.Length > 4096 || _modeFile.Length <= SHA256.HashSizeInBytes)
+        var entry = ReadStoredMode(_modeFile);
+        if (entry.ClusterId != ClusterId || entry.NodeId != NodeId || entry.Mode.Generation < 0 ||
+            entry.Mode.Role is not ("Standalone" or "Parked" or "Cluster") || entry.Mode.Retirement != null || _latched == 0)
             throw new InvalidDataException("HA_INVALID_LOCAL_MODE");
-        byte[] bytes = new byte[(int)_modeFile.Length];
-        _modeFile.ReadExactly(bytes);
+        _localMode = entry.Mode;
+    }
+
+    private static StoredMode ReadStoredMode(FileStream file)
+    {
+        if (file.Length > 4096 || file.Length <= SHA256.HashSizeInBytes)
+            throw new InvalidDataException("HA_INVALID_LOCAL_MODE");
+        byte[] bytes = new byte[(int)file.Length];
+        file.ReadExactly(bytes);
         var payload = bytes.AsSpan(SHA256.HashSizeInBytes);
         if (!CryptographicOperations.FixedTimeEquals(bytes.AsSpan(0, SHA256.HashSizeInBytes), SHA256.HashData(payload)))
             throw new InvalidDataException("HA_INVALID_LOCAL_MODE");
         var entry = JsonSerializer.Deserialize<StoredMode>(payload);
-        if (entry?.ClusterId != ClusterId || entry.NodeId != NodeId || entry.Mode is not { Generation: >= 0 }
-            || entry.Mode.Role is not ("Standalone" or "Parked" or "Cluster") || _latched == 0)
+        if (entry?.Mode == null) throw new InvalidDataException("HA_INVALID_LOCAL_MODE");
+        return entry;
+    }
+
+    // A retired identity must never participate in mode-ack again, even after a restart.
+    // Use the same exclusive, checksummed grant as the normal ownership transitions.
+    public static DetachRecord? ReadRetirement(string stateDirectory, string node)
+    {
+        StoredMode entry;
+        try
+        {
+            using var file = File.OpenRead(Path.Combine(stateDirectory, "gateway-mode.dat"));
+            if (file.Length == 0) return null;
+            entry = ReadStoredMode(file);
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        if (entry.Mode.Role != "Retired" && entry.Mode.Retirement == null) return null;
+        if (entry.Mode is not { Role: "Retired", Final: true, Retirement: { } record }
+            || record.NodeId != node || entry.NodeId != node || record.PreviousClusterId != entry.ClusterId ||
+            record.Generation != entry.Mode.Generation || record.DatabaseEpoch < 0 ||
+            !Guid.TryParseExact(record.NextClusterId, "N", out _) || record.NextClusterId == entry.ClusterId)
             throw new InvalidDataException("HA_INVALID_LOCAL_MODE");
-        _localMode = entry.Mode;
+        return record;
+    }
+
+    public void RetireStandalone(string operationId, long generation, long databaseEpoch)
+    {
+        lock (_inflightLock)
+        {
+            if (PendingDetach?.OperationId == operationId) return;
+            if (StandaloneGeneration != generation || DisasterTakeover != null || !BusinessReady ||
+                Endpoints.Count != 3 || databaseEpoch < 0 || !Guid.TryParse(operationId, out _))
+                throw new HaRequestException(409, "HA_DETACH_CLUSTER_CHANGED");
+            var receipt = new DetachRecord(operationId, ClusterId, NodeId, generation, databaseEpoch,
+                Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow);
+            SaveMode(new(generation, "Retired", true, receipt));
+        }
     }
 
     [DllImport("libc", SetLastError = true, EntryPoint = "open")]
@@ -71,7 +119,8 @@ public sealed partial class GatewayHaClient
         file.Flush(true);
         if (OperatingSystem.IsLinux() && _localMode.Generation == -1)
             SyncDirectory(Path.GetDirectoryName(_latchPath)!);
-        if (next.Role != "Cluster" || _localMode.Role != "Cluster") RevokeLocal();
+        // The retained singleton keeps serving until shutdown. Only its old enrollment is retired.
+        if (next.Role != "Retired" && (next.Role != "Cluster" || _localMode.Role != "Cluster")) RevokeLocal();
         _localMode = next;
     }
 
@@ -112,6 +161,9 @@ public sealed partial class GatewayHaClient
         lock (_inflightLock)
         {
             var current = _localMode;
+            // Enabling requires the retained node's acknowledgement for the new generation.
+            // A concurrent enable either parks us before retirement or can never receive that ack.
+            if (current.Retirement != null) return;
             if (generation < current.Generation || !enrolled && generation == 0) return;
             if (firstEnrollment && !parked && !IsCluster &&
                 Text(status, "enrollmentNode") == NodeId && !Contains("parkedNodes", NodeId == "A" ? "B" : "A"))

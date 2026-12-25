@@ -37,6 +37,13 @@ public sealed class GatewaySetupCoordinator : IAsyncDisposable
 
     public event Action? ConfigurationCommitted;
 
+    // A detached singleton may serve business even before registering its next identity.
+    // Exclusively hold its new directory for the lifetime of that installation process.
+    public void ReserveIdentityDirectory()
+    {
+        lock (_sync) LockIdentityDirectory();
+    }
+
     private void RequireLocalRole(string nodeId)
     {
         if (!_allowed.Contains(nodeId)) throw new ArgumentException("请选择本机安装的角色。");

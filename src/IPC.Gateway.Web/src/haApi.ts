@@ -36,6 +36,18 @@ export interface HaClusterSwitch {
   message?: string | null
   reasonCode?: string | null
 }
+export interface HaDetachStatus {
+  state: 'Unavailable' | 'Available' | 'PendingRestart' | 'Detached'
+  nodeId: string
+  generation: string
+  reasonCode?: string | null
+}
+export interface HaDetachRequest {
+  operationId: string
+  confirmNodeId: string
+  generation: string
+  peerIsolated: true
+}
 export interface HaCapabilities {
   mode: 'Standalone' | 'Cluster'
   clusterId?: string
@@ -152,6 +164,17 @@ const names: Record<string, string> = {
   HA_NOT_READY:'节点尚未就绪', HA_STANDBY:'本机为备机', HA_STALE_CONFIG:'配置版本已变化', HA_DRAFT_CHANGED:'配置草稿已变化，请重新读取。'
 }
 const reasons: Record<string,[string,string]> = {
+  HA_DETACH_NOT_CONFIGURED:['本机尚未登记内置仲裁成员。','This host has no enrolled embedded arbiter.'],
+  HA_DETACH_REQUIRE_STANDALONE:['请先关闭双机热备，待关闭完成后直连保留单机业务的网关。','Disable failover first. Once it is off, connect directly to the designated standalone gateway.'],
+  HA_DETACH_NOT_READY:['本机单机业务尚未就绪，请稍后刷新。','Standalone operation is not ready on this gateway. Refresh in a moment.'],
+  HA_DETACH_PEER_ONLINE:['对端的网关或仲裁服务有响应，请先将对端停机并隔离。','The peer gateway or arbiter service responded. Shut down and isolate the peer first.'],
+  HA_DETACH_PEER_UNKNOWN:['已连接到登记端口，但无法确认对端是否在线。请检查代理或 TUN 设置，确认可通过局域网直连对端。','The registered port accepted the connection, but the peer’s online status could not be verified. Check proxy or TUN settings and verify direct LAN connectivity to the peer.'],
+  HA_DETACH_PEER_CONFIG:['另一台网关的登记地址不完整或不一致。','The registered addresses for the other gateway are incomplete or inconsistent.'],
+  HA_DETACH_RESTART_REQUIRED:['已提交解除组网请求，请手动重启本机网关服务。','Detachment has been requested. Restart the local gateway service manually.'],
+  HA_DETACH_CONFIRMATION_REQUIRED:['请输入本机节点 ID，并确认另一台网关已停止且已隔离。','Enter this node ID and confirm that the other gateway is stopped and isolated.'],
+  HA_DETACH_STORAGE:['无法核实或保存解除组网状态，请检查业务数据库、本机配置目录权限和磁盘空间。','Cannot verify or save the detachment status. Check the business database, local configuration directory permissions and available disk space.'],
+  HA_DETACH_CLUSTER_CHANGED:['组网状态已变化，请刷新后重新确认。','Cluster membership changed. Refresh and confirm again.'],
+  HA_UPDATE_DISASTER_ACTIVE:['本机正在使用人工灾难接管授权，请先退出人工接管。','Manual disaster takeover is active on this gateway. End the takeover first.'],
   HA_DISASTER_CONFIGURATION_INCOMPLETE:['已登记成员地址不完整，禁止人工灾难接管。','Enrolled member endpoints are incomplete. Manual disaster takeover is blocked.'],
   HA_DISASTER_TRANSPORT_PENDING:['组网变更尚未完成或等待重启，请先完成变更。','Network changes are incomplete or awaiting restart. Complete them before taking over.'],
   HA_DISASTER_PEER_REACHABLE:['其他成员或对端网关仍可达，禁止人工灾难接管。','Another member or the other gateway is reachable. Manual disaster takeover is blocked.'],

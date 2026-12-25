@@ -20,9 +20,10 @@ public sealed class HaRequestException(int statusCode, string code, string? deta
 
 public static class HighAvailabilityRegistration
 {
-    public static IServiceCollection AddGatewayHighAvailability(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddGatewayHighAvailability(this IServiceCollection services, IConfiguration configuration,
+        string? standaloneDatabaseId = null)
     {
-        services.AddSingleton<GatewayHaClient>();
+        services.AddSingleton(_ => new GatewayHaClient(configuration, standaloneDatabaseId));
         services.AddSingleton<IPlcWriteAttemptAuthorizer>(sp => sp.GetRequiredService<GatewayHaClient>());
         services.AddSingleton<IPC.Gateway.Core.Infrastructure.Persistence.IGatewayDatabaseOwner>(sp => sp.GetRequiredService<GatewayHaClient>());
         return services;
@@ -112,8 +113,11 @@ public sealed partial class GatewayHaClient : IPC.Gateway.Core.Infrastructure.Pe
     public TimeSpan RenewInterval { get; private set; } = TimeSpan.FromSeconds(1);
     public string LastError { get; private set; } = string.Empty;
 
-    public GatewayHaClient(IConfiguration config)
+    public GatewayHaClient(IConfiguration config) : this(config, null) { }
+
+    public GatewayHaClient(IConfiguration config, string? standaloneDatabaseId)
     {
+        StandaloneDatabaseId = standaloneDatabaseId;
         var s = config.GetSection("Gateway:HighAvailability");
         if (config.GetValue<bool>("Gateway:EmbeddedArbiter:AwaitingProvisioning"))
         {
